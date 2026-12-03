@@ -21,9 +21,30 @@ public final class AuthDtos {
     public record LoginRequest(@NotBlank @Email String email, @NotBlank String password) {
     }
 
-    public record AuthResponse(String token, User user) {
+    /**
+     * Reponse de connexion. Si la double authentification est active, token et user sont vides,
+     * twoFactorRequired vaut vrai et challenge doit etre renvoye avec le code a 6 chiffres.
+     */
+    public record AuthResponse(String token, User user, boolean twoFactorRequired, String challenge) {
+
+        public AuthResponse(String token, User user) {
+            this(token, user, false, null);
+        }
     }
 
-    public record UpdateProfileRequest(@NotBlank String firstName, @NotBlank String lastName) {
+    /** Champs absents (null) : inchanges. Le mot de passe change seulement si les deux champs sont envoyes. */
+    public record UpdateProfileRequest(
+            String firstName,
+            String lastName,
+            String email,
+            String currentPassword,
+            String newPassword) {
+    }
+
+    /**
+     * Profil renvoye apres mise a jour : aucun mot de passe ni hash.
+     * token est renseigne seulement si l'email a change (le JWT contient l'email).
+     */
+    public record UserProfileResponse(Long id, String firstName, String lastName, String email, String token) {
     }
 }

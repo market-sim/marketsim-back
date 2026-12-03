@@ -16,6 +16,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import lombok.RequiredArgsConstructor;
+import tn.esprit.marketsim.agent.realdata.MarketSeriesRepository;
+import tn.esprit.marketsim.agent.realdata.PriceSeries;
 import tn.esprit.marketsim.agent.AgentAction;
 import tn.esprit.marketsim.agent.AgentConfig;
 import tn.esprit.marketsim.agent.AgentLabSupport;
@@ -35,6 +37,7 @@ import tn.esprit.marketsim.ledger.AuditLedger;
 import tn.esprit.marketsim.market.Asset;
 import tn.esprit.marketsim.trading.TradeOrder;
 import tn.esprit.marketsim.trading.TradeOrderRepository;
+import tn.esprit.marketsim.trading.TradeOrderService;
 import tn.esprit.marketsim.user.User;
 
 /** Fait decider l'agent sur chacun de ses actifs, explique la decision et l'execute s'il est actif. */
@@ -46,8 +49,11 @@ public class DecisionService {
 
     private final AgentDecisionRepository repository;
     private final TradeOrderRepository orderRepository;
+    private final TradeOrderService tradingService;
     private final AgentLabSupport support;
     private final AuditLedger ledger;
+    /** Historiques reels deja telecharges ou importes (onglet Donnees reelles). */
+    private final MarketSeriesRepository seriesRepository;
 
     @Transactional
     public List<DecisionDto> decide(AgentConfig agent, User user) {
@@ -87,7 +93,7 @@ public class DecisionService {
         AgentDecision decision = build(agent, asset.getSymbol(), price, d, features, dynamics);
 
         if (agent.isActive() && d.action() != AgentAction.HOLD) {
-            decision.setOrderId(execute(decision, user).getId());
+            decision.setOrderId(execute(decision, user, agent).getId());
         }
         AgentDecision saved = repository.save(decision);
         audit(agent, user.getId(), saved, "MANUAL");
@@ -171,11 +177,35 @@ public class DecisionService {
     }
 
     /**
-     * Historique recent simule (le module 5 ne fournit qu'un prix courant) : trajectoire GBM
-     * de 120 jours qui se termine exactement au prix actuel. Chaque analyse tire un nouvel etat du marche.
-     * TODO : remplacer par l'historique reel des cotations quand le module 5 le stockera.
+     * Historique recent de l'actif : les 120 derniers jours REELS si l'historique a ete telecharge ou importe
+     * (onglet Donnees reelles), ramenes au prix actuel ; sinon une trajectoire simulee qui se termine au prix actuel.
      */
     private double[] recentHistory(Asset asset, AssetDynamics dynamics, double price) {
+        double[] real = realHistory(asset.getSymbol(), price);
+        if (real != null) return real;
+        return simulatedHistory(asset, dynamics, price);
+    }
+
+    /** Les HISTORY_DAYS + 1 dernieres clotures reelles, mises a l'echelle du prix courant ; null si indisponible. */
+    double[] realHistory(String symbol, double price) {
+        try {
+            return seriesRepository.findBySymbol(symbol)
+                    .map(row -> PriceSeries.decode(row.getSymbol(), row.getSource(), row.getData()).closes())
+                    .filter(c -> c.length > HISTORY_DAYS && c[c.length - 1] > 0)
+                    .map(c -> {
+                        double[] out = java.util.Arrays.copyOfRange(c, c.length - HISTORY_DAYS - 1, c.length);
+                        double scale = price / out[out.length - 1];
+                        for (int i = 0; i < out.length; i++) out[i] *= scale;
+                        return out;
+                    })
+                    .orElse(null);
+        } catch (RuntimeException e) {
+            return null; // historique illisible : on retombe sur la simulation
+        }
+    }
+
+    /** Trajectoire simulee (GBM) de 120 jours terminee au prix actuel, quand aucun historique reel n'est disponible. */
+    private double[] simulatedHistory(Asset asset, AssetDynamics dynamics, double price) {
         long seed = asset.getSymbol().hashCode() * 1_000_003L ^ java.util.concurrent.ThreadLocalRandom.current().nextLong();
         double[] path = PathGenerator.generate(1.0, HISTORY_DAYS, dynamics, PriceModel.GBM, new SplittableRandom(seed));
         double scale = price / path[HISTORY_DAYS];
@@ -190,18 +220,18 @@ public class DecisionService {
                         && o.getSymbol().equalsIgnoreCase(symbol));
     }
 
-    /** Integration module 2 : la decision devient un vrai ordre dans le portefeuille virtuel. */
-    private TradeOrder execute(AgentDecision decision, User user) {
-        TradeOrder order = new TradeOrder();
-        order.setSymbol(decision.getSymbol());
-        order.setSide(decision.getAction() == AgentAction.BUY ? TradeOrder.Side.BUY : TradeOrder.Side.SELL);
-        order.setOrderType(TradeOrder.OrderType.MARKET);
-        order.setQuantity(BigDecimal.valueOf(decision.getQuantity()));
-        order.setPrice(BigDecimal.valueOf(decision.getPrice()));
-        order.setStopLoss(BigDecimal.valueOf(decision.getStopLoss()));
-        order.setTakeProfit(BigDecimal.valueOf(decision.getTakeProfit()));
-        order.setOwner(user);
-        return orderRepository.save(order);
+    /**
+     * Integration module 2 : la decision devient un vrai ticket via le moteur de trading (prix serveur, frais,
+     * solde, risque). BUY → ticket LONG ; SELL → cloture du LONG ouvert le plus ancien sur ce symbole s'il existe,
+     * sinon ticket SHORT. Un ordre refuse renvoie un ticket REJECTED (pas d'exception) : la decision est tout de
+     * meme enregistree avec son id.
+     */
+    private TradeOrder execute(AgentDecision decision, User user, AgentConfig agent) {
+        return tradingService.placeForAgent(user, agent.getId(), decision.getSymbol(),
+                decision.getAction() == AgentAction.BUY ? TradeOrder.Side.BUY : TradeOrder.Side.SELL,
+                BigDecimal.valueOf(decision.getQuantity()),
+                decision.getStopLoss() == null ? null : BigDecimal.valueOf(decision.getStopLoss()),
+                decision.getTakeProfit() == null ? null : BigDecimal.valueOf(decision.getTakeProfit()));
     }
 
     /** Explication en francais a partir des 3 variables les plus influentes. */

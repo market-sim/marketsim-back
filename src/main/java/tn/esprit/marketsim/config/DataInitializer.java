@@ -13,11 +13,13 @@ import tn.esprit.marketsim.education.Course;
 import tn.esprit.marketsim.education.CourseRepository;
 import tn.esprit.marketsim.market.Asset;
 import tn.esprit.marketsim.market.AssetRepository;
+import tn.esprit.marketsim.market.PredictionService;
 import tn.esprit.marketsim.stress.StressScenario;
 import tn.esprit.marketsim.stress.StressScenarioRepository;
 import tn.esprit.marketsim.user.Role;
 import tn.esprit.marketsim.user.User;
 import tn.esprit.marketsim.user.UserRepository;
+import tn.esprit.marketsim.user.settings.GlobalUserSettingsService;
 
 /** Remplit la base avec un admin et quelques donnees de demo au premier lancement. */
 @Slf4j
@@ -27,28 +29,42 @@ public class DataInitializer implements CommandLineRunner {
 
     private final UserRepository userRepository;
     private final AssetRepository assetRepository;
+    private final PredictionService predictionService;
     private final CourseRepository courseRepository;
     private final StressScenarioRepository scenarioRepository;
     private final PasswordEncoder passwordEncoder;
+    private final GlobalUserSettingsService settingsService;
 
     @Value("${app.admin.email}")
     private String adminEmail;
 
-    @Value("${app.admin.password}")
+    @Value("${app.admin.password:}")
     private String adminPassword;
 
     @Override
     public void run(String... args) {
+        settingsService.getOrCreate();
+
         if (!userRepository.existsByEmail(adminEmail)) {
+            // Mot de passe depuis ADMIN_PASSWORD ; sinon aleatoire, affiche une seule fois (a la creation).
+            boolean generated = Secrets.isBlank(adminPassword);
+            String password = generated ? Secrets.randomPassword(16) : adminPassword;
             userRepository.save(User.builder()
                     .firstName("Admin")
                     .lastName("MarketSim")
                     .email(adminEmail)
-                    .password(passwordEncoder.encode(adminPassword))
+                    .password(passwordEncoder.encode(password))
                     .role(Role.ADMIN)
                     .enabled(true)
                     .build());
-            log.info("Compte admin cree : {}", adminEmail);
+            if (generated) {
+                log.warn("\n========================================================================\n"
+                        + "  Compte admin cree : {}\n  Mot de passe genere (affiche UNE seule fois) : {}\n"
+                        + "  Note-le maintenant, ou definis ADMIN_PASSWORD avant le premier lancement.\n"
+                        + "========================================================================", adminEmail, password);
+            } else {
+                log.info("Compte admin cree : {} (mot de passe : variable ADMIN_PASSWORD)", adminEmail);
+            }
         }
 
         if (assetRepository.count() == 0) {
@@ -59,6 +75,25 @@ public class DataInitializer implements CommandLineRunner {
                     Asset.of("BTC/USD", "Bitcoin", Asset.Type.CRYPTO, "67240", 2.14),
                     Asset.of("GOLD", "Gold Spot", Asset.Type.COMMODITY, "2341.60", 0.54),
                     Asset.of("WTI", "Crude Oil WTI", Asset.Type.COMMODITY, "78.90", -1.12)));
+        }
+
+        // Module 5 : pas d'actualites inventees au demarrage (titres attribues a de vrais medias) : les actualites
+        // viennent des fournisseurs reels (Yahoo Finance, Google News, Finnhub) ou d'un import de l'admin.
+
+        // Premieres predictions en tache de fond : elles telechargent l'historique et appellent le service de
+        // prevision, ce qui ne doit pas retarder le demarrage du serveur.
+        if (predictionService.findAll().isEmpty()) {
+            Thread t = new Thread(() -> {
+                for (Asset asset : assetRepository.findAll()) {
+                    try {
+                        predictionService.generateFor(asset.getSymbol());
+                    } catch (Exception e) {
+                        log.info("Prédiction initiale non générée pour {} : {}", asset.getSymbol(), e.getMessage());
+                    }
+                }
+            }, "initial-predictions");
+            t.setDaemon(true);
+            t.start();
         }
 
         if (courseRepository.count() == 0) {
