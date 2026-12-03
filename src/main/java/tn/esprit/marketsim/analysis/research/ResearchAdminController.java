@@ -48,6 +48,8 @@ import tn.esprit.marketsim.user.User;
  *   POST   /api/analysis/admin/research/snapshots/{id}/backtest    backtest de recherche ({ symbol, type, params?, from?, to? }), rien d'enregistre
  *   GET    /api/analysis/admin/research/snapshots/{id}/trade-count comptage des trades des 6 strategies sur tous les instruments
  *   POST   /api/analysis/admin/research/snapshots/{id}/trade-count/export   meme comptage en CSV, dans un dossier hors du depot
+ *   GET    /api/analysis/admin/research/snapshots/{id}/dataset     description du jeu de meta-labeling (rien n'est ecrit)
+ *   POST   /api/analysis/admin/research/snapshots/{id}/dataset/export      jeu de meta-labeling : CSV + JSON hors du depot
  * </pre>
  *
  * <p>Aucune route ne modifie un instantane.
@@ -68,6 +70,7 @@ public class ResearchAdminController {
     private final ResearchSnapshotService snapshots;
     private final ResearchBacktestService backtests;
     private final ResearchTradeCountService tradeCounts;
+    private final ResearchDatasetService datasets;
 
     @GetMapping("/preview/{*symbol}")
     public ResearchPreview preview(@PathVariable String symbol,
@@ -159,6 +162,18 @@ public class ResearchAdminController {
     @PostMapping("/snapshots/{id}/trade-count/export")
     public ResearchTradeCountService.Export tradeCountExport(@PathVariable Long id) {
         return tradeCounts.export(id);
+    }
+
+    // ----- jeu de donnees de meta-labeling -----
+
+    @GetMapping("/snapshots/{id}/dataset")
+    public ResearchDatasetService.Description dataset(@PathVariable Long id) {
+        return datasets.describe(id);
+    }
+
+    @PostMapping("/snapshots/{id}/dataset/export")
+    public ResearchDatasetService.ExportResult datasetExport(@PathVariable Long id) {
+        return datasets.export(id);
     }
 
     /** {@code {*symbol}} commence par la barre qui le separe du segment precedent. */

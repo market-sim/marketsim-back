@@ -99,11 +99,15 @@ class ResearchTradeCountTest {
     }
 
     @Test
-    void theTradesCsvHasOneLinePerTrade() {
-        List<String> lines = ResearchTradeCountService.tradesCsv(TRADES);
+    void theTradesCsvHasOneLinePerExampleWithItsFinalBlock() {
+        // marge 0 : seule la purge joue (les seances ne servent pas)
+        List<String> lines = ResearchTradeCountService.tradesCsv(ResearchDatasetSplit.split(TRADES, java.util.Map.of(),
+                0));
         assertEquals(TRADES.size() + 1, lines.size());
-        assertEquals("SPY,SMA_CROSS,2017-12-20,2018-01-10,100.0,98.0,13,19,-20.0,-0.02,0,0,TRAIN,1,0", lines.get(2));
-        assertEquals("BTC/USD,SMA_CROSS,2019-02-01,2019-03-01,100.0,103.0,28,42,30.0,0.03,1,0,VALIDATION,0,1",
-                lines.get(7));
+        assertEquals("SPY,SMA_CROSS,2017-12-20,2018-01-10,100.0,98.0,13,19,-20.0,-0.02,0,0,TRAIN,1,0,TRAIN,PURGE",
+                lines.get(2));
+        assertEquals("BTC/USD,SMA_CROSS,2019-02-01,2019-03-01,100.0,103.0,28,42,30.0,0.03,1,0,VALIDATION,0,1,"
+                + "UNSEEN_ASSET,", lines.get(7));
+        assertTrue(lines.get(6).endsWith(",TEST,END_OF_PERIOD"), lines.get(6));
     }
 }
