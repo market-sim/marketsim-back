@@ -221,8 +221,10 @@ public class BacktestService {
      * Simulation complete sur une serie deja chargee (methode statique : testable sans base ni reseau).
      * Avec une date de coupure, le moteur tourne trois fois, chaque fois depuis le capital initial et sans
      * position : periode entiere, entrainement (avant la coupure), test (a partir de la coupure).
+     * Publique depuis le 2026-12-03 : reutilisee telle quelle par les backtests de recherche
+     * ({@code analysis.research}), sans dupliquer sa logique.
      */
-    static BacktestResult simulate(PriceSeries series, StrategyType type, StrategyParams params,
+    public static BacktestResult simulate(PriceSeries series, StrategyType type, StrategyParams params,
                                    BacktestSettings settings, LocalDate from, LocalDate to, LocalDate split) {
         if (from != null && to != null && !from.isBefore(to)) {
             throw new IllegalArgumentException("La date de début doit précéder la date de fin");

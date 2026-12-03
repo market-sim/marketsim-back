@@ -1,0 +1,168 @@
+package tn.esprit.marketsim.analysis.research;
+
+import java.time.LocalDate;
+import java.util.List;
+
+import org.springframework.format.annotation.DateTimeFormat;
+import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+
+import lombok.RequiredArgsConstructor;
+import tn.esprit.marketsim.analysis.research.ResearchImportViews.Detail;
+import tn.esprit.marketsim.analysis.research.ResearchImportViews.Page;
+import tn.esprit.marketsim.analysis.research.ResearchQualityService.Report;
+import tn.esprit.marketsim.analysis.research.ResearchQualityService.Summary;
+import tn.esprit.marketsim.analysis.research.ResearchSnapshotService.BarPage;
+import tn.esprit.marketsim.analysis.research.ResearchSnapshotService.CreateRequest;
+import tn.esprit.marketsim.analysis.research.ResearchSnapshotService.Integrity;
+import tn.esprit.marketsim.analysis.research.ResearchSnapshotService.SnapshotDetail;
+import tn.esprit.marketsim.analysis.research.ResearchSnapshotService.SnapshotSummary;
+import tn.esprit.marketsim.user.User;
+
+/**
+ * Module 3, donnees de recherche : routes d'administration, reservees a l'ADMIN ({@code @PreAuthorize}, comme
+ * le reste de l'administration du module) ; un utilisateur ordinaire recoit 403.
+ *
+ * <pre>
+ *   GET  /api/analysis/admin/research/preview/{symbol}?from=&to=   apercu d'un telechargement, sans rien enregistrer
+ *   POST /api/analysis/admin/research/import/{symbol}              importe un instrument (tout son historique)
+ *   POST /api/analysis/admin/research/import-all                   importe tous les instruments actifs, un par un
+ *   GET  /api/analysis/admin/research/imports?page=&size=          journal des imports, du plus recent au plus ancien
+ *   GET  /api/analysis/admin/research/imports/{id}                 detail d'un import, une ligne par instrument
+ *   GET  /api/analysis/admin/research/quality                      rapport de qualite, une ligne par instrument
+ *   GET  /api/analysis/admin/research/quality/{symbol}             rapport de qualite complet d'un instrument
+ *   POST   /api/analysis/admin/research/snapshots                  cree un instantane fige ({ name, cutoffDate?, symbols?, notes? })
+ *   GET    /api/analysis/admin/research/snapshots                  liste des instantanes, sans les barres
+ *   GET    /api/analysis/admin/research/snapshots/{id}             detail : instruments, comptes, dates, qualite au gel
+ *   GET    /api/analysis/admin/research/snapshots/{id}/bars/{symbol}?page=&size=   barres d'un instrument, par date
+ *   GET    /api/analysis/admin/research/snapshots/{id}/integrity   recalcule l'empreinte et la compare
+ *   DELETE /api/analysis/admin/research/snapshots/{id}             supprime (refuse si l'instantane est utilise)
+ *   POST   /api/analysis/admin/research/snapshots/{id}/backtest    backtest de recherche ({ symbol, type, params?, from?, to? }), rien d'enregistre
+ *   GET    /api/analysis/admin/research/snapshots/{id}/trade-count comptage des trades des 6 strategies sur tous les instruments
+ *   POST   /api/analysis/admin/research/snapshots/{id}/trade-count/export   meme comptage en CSV, dans un dossier hors du depot
+ * </pre>
+ *
+ * <p>Aucune route ne modifie un instantane.
+ *
+ * <p>Le symbole peut contenir une barre oblique ({@code BTC/USD}) : le motif {@code {*symbol}} prend toute la
+ * fin de l'adresse, donc {@code .../preview/BTC/USD} s'ecrit tel quel (une barre encodee {@code %2F} serait
+ * rejetee par le pare-feu de Spring Security).
+ */
+@RestController
+@RequestMapping("/api/analysis/admin/research")
+@PreAuthorize("hasRole('ADMIN')")
+@RequiredArgsConstructor
+public class ResearchAdminController {
+
+    private final ResearchPreviewService previews;
+    private final ResearchImportService imports;
+    private final ResearchQualityService quality;
+    private final ResearchSnapshotService snapshots;
+    private final ResearchBacktestService backtests;
+    private final ResearchTradeCountService tradeCounts;
+
+    @GetMapping("/preview/{*symbol}")
+    public ResearchPreview preview(@PathVariable String symbol,
+                                   @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE)
+                                   LocalDate from,
+                                   @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE)
+                                   LocalDate to) {
+        return previews.preview(withoutLeadingSlash(symbol), from, to);
+    }
+
+    @PostMapping("/import/{*symbol}")
+    public Detail importOne(@PathVariable String symbol, @AuthenticationPrincipal User admin) {
+        return imports.importOne(withoutLeadingSlash(symbol), admin);
+    }
+
+    @PostMapping("/import-all")
+    public Detail importAll(@AuthenticationPrincipal User admin) {
+        return imports.importAllActive(admin);
+    }
+
+    @GetMapping("/imports")
+    public Page importList(@RequestParam(defaultValue = "0") int page,
+                           @RequestParam(defaultValue = "20") int size) {
+        return imports.list(page, size);
+    }
+
+    @GetMapping("/imports/{id}")
+    public Detail importDetail(@PathVariable Long id) {
+        return imports.detail(id);
+    }
+
+    @GetMapping("/quality")
+    public List<Summary> qualityOverview() {
+        return quality.overview();
+    }
+
+    @GetMapping("/quality/{*symbol}")
+    public Report qualityReport(@PathVariable String symbol) {
+        return quality.report(withoutLeadingSlash(symbol));
+    }
+
+    // ----- instantanes figes -----
+
+    @PostMapping("/snapshots")
+    public SnapshotDetail createSnapshot(@RequestBody CreateRequest request, @AuthenticationPrincipal User admin) {
+        return snapshots.create(request, admin);
+    }
+
+    @GetMapping("/snapshots")
+    public List<SnapshotSummary> snapshotList() {
+        return snapshots.list();
+    }
+
+    @GetMapping("/snapshots/{id}")
+    public SnapshotDetail snapshotDetail(@PathVariable Long id) {
+        return snapshots.detail(id);
+    }
+
+    @GetMapping("/snapshots/{id}/bars/{*symbol}")
+    public BarPage snapshotBars(@PathVariable Long id, @PathVariable String symbol,
+                                @RequestParam(defaultValue = "0") int page,
+                                @RequestParam(defaultValue = "1000") int size) {
+        return snapshots.bars(id, withoutLeadingSlash(symbol), page, size);
+    }
+
+    @GetMapping("/snapshots/{id}/integrity")
+    public Integrity snapshotIntegrity(@PathVariable Long id) {
+        return snapshots.integrity(id);
+    }
+
+    @DeleteMapping("/snapshots/{id}")
+    public void deleteSnapshot(@PathVariable Long id) {
+        snapshots.delete(id);
+    }
+
+    // ----- backtests de recherche et comptage des trades (lecture seule) -----
+
+    @PostMapping("/snapshots/{id}/backtest")
+    public ResearchBacktestService.Result snapshotBacktest(@PathVariable Long id,
+                                                           @RequestBody ResearchBacktestService.Request request) {
+        return backtests.run(id, request);
+    }
+
+    @GetMapping("/snapshots/{id}/trade-count")
+    public ResearchTradeCountService.Report tradeCount(@PathVariable Long id) {
+        return tradeCounts.count(id);
+    }
+
+    @PostMapping("/snapshots/{id}/trade-count/export")
+    public ResearchTradeCountService.Export tradeCountExport(@PathVariable Long id) {
+        return tradeCounts.export(id);
+    }
+
+    /** {@code {*symbol}} commence par la barre qui le separe du segment precedent. */
+    private static String withoutLeadingSlash(String symbol) {
+        return symbol.startsWith("/") ? symbol.substring(1) : symbol;
+    }
+}
