@@ -69,7 +69,16 @@ class ResearchAdminSecurityTest {
     @MockitoBean
     private ResearchTradeCountService tradeCounts;
 
-    /** Routes d'import, de qualite (etape 3) et d'instantanes (etape 4). */
+    @MockitoBean
+    private ResearchDatasetService datasetExports;
+
+    @MockitoBean
+    private ResearchYahooComparisonService yahooComparisons;
+
+    @MockitoBean
+    private ResearchRegistryService registry;
+
+    /** Routes d'import, de qualite, d'instantanes, de comptage, de jeu de donnees et d'enregistrement. */
     static Stream<MockHttpServletRequestBuilder> importAndQualityRoutes() {
         String base = "/api/analysis/admin/research";
         return Stream.of(
@@ -89,21 +98,34 @@ class ResearchAdminSecurityTest {
                 post(base + "/snapshots/1/backtest").contentType(MediaType.APPLICATION_JSON)
                         .content("{\"symbol\":\"SPY\",\"type\":\"RSI\"}"),
                 get(base + "/snapshots/1/trade-count"),
-                post(base + "/snapshots/1/trade-count/export"));
+                post(base + "/snapshots/1/trade-count/export"),
+                get(base + "/snapshots/1/dataset"),
+                post(base + "/snapshots/1/dataset/export"),
+                post(base + "/snapshots/1/yahoo-comparison").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"symbol\":\"AAPL\"}"),
+                post(base + "/datasets").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"descriptionFile\":\"research-dataset-pilote-v1.json\"}"),
+                get(base + "/datasets"),
+                post(base + "/models").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"modelCardFile\":\"model-pilote-v1/model_card.json\"}"),
+                get(base + "/models"),
+                get(base + "/models/1"));
     }
 
     @ParameterizedTest
     @MethodSource("importAndQualityRoutes")
     void importAndQualityRoutesGive403ToAnOrdinaryUser(MockHttpServletRequestBuilder request) throws Exception {
         mvc.perform(request.with(as(Role.USER))).andExpect(status().isForbidden());
-        verifyNoInteractions(imports, quality, snapshots, researchBacktests, tradeCounts);
+        verifyNoInteractions(imports, quality, snapshots, researchBacktests, tradeCounts, datasetExports,
+                yahooComparisons, registry);
     }
 
     @ParameterizedTest
     @MethodSource("importAndQualityRoutes")
     void importAndQualityRoutesGive401WithoutToken(MockHttpServletRequestBuilder request) throws Exception {
         mvc.perform(request).andExpect(status().isUnauthorized());
-        verifyNoInteractions(imports, quality, snapshots, researchBacktests, tradeCounts);
+        verifyNoInteractions(imports, quality, snapshots, researchBacktests, tradeCounts, datasetExports,
+                yahooComparisons, registry);
     }
 
     @Test

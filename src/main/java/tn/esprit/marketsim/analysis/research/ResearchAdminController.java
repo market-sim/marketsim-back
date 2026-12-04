@@ -50,6 +50,12 @@ import tn.esprit.marketsim.user.User;
  *   POST   /api/analysis/admin/research/snapshots/{id}/trade-count/export   meme comptage en CSV, dans un dossier hors du depot
  *   GET    /api/analysis/admin/research/snapshots/{id}/dataset     description du jeu de meta-labeling (rien n'est ecrit)
  *   POST   /api/analysis/admin/research/snapshots/{id}/dataset/export      jeu de meta-labeling : CSV + JSON hors du depot
+ *   POST   /api/analysis/admin/research/snapshots/{id}/yahoo-comparison    memes backtests sur Tiingo et sur Yahoo ({ symbol, type? })
+ *   POST   /api/analysis/admin/research/datasets                   enregistre un jeu exporte ({ descriptionFile })
+ *   GET    /api/analysis/admin/research/datasets                   jeux de donnees enregistres
+ *   POST   /api/analysis/admin/research/models                     enregistre un modele depuis sa fiche ({ modelCardFile })
+ *   GET    /api/analysis/admin/research/models                     modeles enregistres
+ *   GET    /api/analysis/admin/research/models/{id}                modele avec ses metriques et sa fiche
  * </pre>
  *
  * <p>Aucune route ne modifie un instantane.
@@ -71,6 +77,8 @@ public class ResearchAdminController {
     private final ResearchBacktestService backtests;
     private final ResearchTradeCountService tradeCounts;
     private final ResearchDatasetService datasets;
+    private final ResearchYahooComparisonService yahoo;
+    private final ResearchRegistryService registry;
 
     @GetMapping("/preview/{*symbol}")
     public ResearchPreview preview(@PathVariable String symbol,
@@ -174,6 +182,41 @@ public class ResearchAdminController {
     @PostMapping("/snapshots/{id}/dataset/export")
     public ResearchDatasetService.ExportResult datasetExport(@PathVariable Long id) {
         return datasets.export(id);
+    }
+
+    // ----- comparaison avec Yahoo, jeux de donnees et modeles enregistres -----
+
+    @PostMapping("/snapshots/{id}/yahoo-comparison")
+    public ResearchYahooComparisonService.Result yahooComparison(@PathVariable Long id,
+                                                                 @RequestBody ResearchYahooComparisonService.Request request) {
+        return yahoo.compare(id, request);
+    }
+
+    @PostMapping("/datasets")
+    public ResearchRegistryService.DatasetView registerDataset(
+            @RequestBody ResearchRegistryService.RegisterDatasetRequest request, @AuthenticationPrincipal User admin) {
+        return registry.registerDataset(request, admin);
+    }
+
+    @GetMapping("/datasets")
+    public List<ResearchRegistryService.DatasetView> registeredDatasets() {
+        return registry.datasets();
+    }
+
+    @PostMapping("/models")
+    public ResearchRegistryService.ModelDetail registerModel(
+            @RequestBody ResearchRegistryService.RegisterModelRequest request, @AuthenticationPrincipal User admin) {
+        return registry.registerModel(request, admin);
+    }
+
+    @GetMapping("/models")
+    public List<ResearchRegistryService.ModelView> registeredModels() {
+        return registry.models();
+    }
+
+    @GetMapping("/models/{id}")
+    public ResearchRegistryService.ModelDetail registeredModel(@PathVariable Long id) {
+        return registry.model(id);
     }
 
     /** {@code {*symbol}} commence par la barre qui le separe du segment precedent. */

@@ -157,6 +157,10 @@ def fit_models(train, features):
     lr.fit(X, y, model__sample_weight=w)
     rf = RandomForestClassifier(**RF_PARAMS)
     rf.fit(X, y, sample_weight=w)                                   # valeurs vides gerees par scikit-learn
+    # Prediction sur un seul coeur : en parallele, les probabilites des arbres sont additionnees dans l'ordre ou
+    # les fils d'execution finissent, ce qui change les derniers chiffres d'un lancement a l'autre (constate le
+    # 2026-12-04). L'entrainement, lui, ne depend pas du nombre de coeurs (une graine par arbre).
+    rf.set_params(n_jobs=1)
     return rates, overall, lr, rf
 
 
@@ -318,7 +322,8 @@ def finance_table(results, block):
         rows += (f"<tr><td>Filtre : {name}</td><td>{f['trades']}</td><td>{pct(f['winRate'])}</td>"
                  f"<td>{pct(f['meanReturn'], 2)}</td><td>{pct(f['sumReturn'], 0)}</td></tr>")
     return ("<table><tr><th></th><th>Trades</th><th>Gagnants</th><th>Rendement moyen par trade</th>"
-            "<th>Somme des rendements</th></tr>" + rows + "</table>")
+            "<th>Somme des rendements<br><span class=\"note\">addition simple des rendements des trades, "
+            "pas un rendement de portefeuille</span></th></tr>" + rows + "</table>")
 
 
 def strategy_table(results, block):
@@ -414,6 +419,70 @@ signaux acceptés. Le test n'a servi qu'une fois, à la fin.</p>
     path.write_text(html, encoding="utf-8")
 
 
+# ===================== deroulement (fonctions testables) =====================
+
+def prepare(df, desc):
+    """Variables (dans l'ordre de la description) et blocs."""
+    numeric = [v["name"] for v in desc["variables"] if v["kind"] == "numérique"]
+    onehot = [v["name"] for v in desc["variables"] if v["kind"] != "numérique"]
+    features = numeric + onehot
+    parts = {b: df[df.assignment == b].reset_index(drop=True) for b in BLOCKS + [UNSEEN]}
+    return parts, features
+
+
+def select_thresholds(validation, features, models):
+    """Seuils choisis sur la VALIDATION seulement (aucun autre bloc n'est lu ici)."""
+    rates, overall, lr, rf = models
+    val_scores = scores(validation, features, rates, overall, lr, rf)
+    val_returns = validation.return_rate.to_numpy()
+    thresholds = {"Tout accepter": {"threshold": None, "acceptedShare": 1.0,
+                                    "meanReturn": float(val_returns.mean())}}
+    for name in APPROACHES[1:]:
+        thresholds[name] = choose_threshold(val_scores[name], val_returns)
+    return thresholds
+
+
+def evaluate_blocks(parts, features, models, thresholds):
+    """Test (une seule fois), puis actif jamais vu avec le meme seuil."""
+    rates, overall, lr, rf = models
+    results = {name: {} for name in APPROACHES}
+    block_scores = {}
+    for block in ["TEST", UNSEEN]:
+        s = scores(parts[block], features, rates, overall, lr, rf)
+        block_scores[block] = s
+        for name in APPROACHES:
+            results[name][block] = evaluate(parts[block], s[name], thresholds[name]["threshold"])
+    return results, block_scores
+
+
+def run(data_dir, name):
+    """Tout le calcul, sans rien ecrire : chargement, controles, modeles, seuils, evaluation, explications."""
+    df, desc, digest = load(Path(data_dir), name)
+    checks = check_blocks(df)
+    parts, features = prepare(df, desc)
+    models = fit_models(parts["TRAIN"], features)
+    thresholds = select_thresholds(parts["VALIDATION"], features, models)
+    results, block_scores = evaluate_blocks(parts, features, models, thresholds)
+    strategy_auc = results["Stratégie seule"]["TEST"]["auc"]
+    importance, base, cases = explain(models[3], parts["TEST"], features, thresholds["Random Forest"]["threshold"])
+    sentence, items = verdict(results)
+    return {"df": df, "desc": desc, "digest": digest, "checks": checks, "parts": parts, "features": features,
+            "models": models, "thresholds": thresholds, "results": results, "block_scores": block_scores,
+            "strategy_auc": strategy_auc, "strategy_auc_ok": abs(strategy_auc - EXPECTED_STRATEGY_AUC) < 0.0005,
+            "importance": importance, "cases": cases, "sentence": sentence, "items": items}
+
+
+def build_metrics(r, generated_at):
+    """Contenu de metrics.json ; seule la date de generation change d'un lancement a l'autre."""
+    return {"generatedAt": generated_at, "dataset": r["desc"]["csvFile"], "datasetSha256": r["digest"],
+            "blockChecks": r["checks"], "thresholds": r["thresholds"], "results": r["results"],
+            "strategyBaselineAucTest": r["strategy_auc"], "strategyBaselineAucExpected": EXPECTED_STRATEGY_AUC,
+            "strategyBaselineAucOk": r["strategy_auc_ok"], "verdict": r["sentence"], "verdictItems": r["items"],
+            "shapImportance": {f: float(v) for f, v in sorted(zip(r["features"], r["importance"]),
+                                                              key=lambda x: -x[1])},
+            "explainedSignals": r["cases"]}
+
+
 # ===================== programme principal =====================
 
 def main():
@@ -426,40 +495,16 @@ def main():
     out = Path(args.out) if args.out else data_dir / f"model-{args.name}"
     out.mkdir(parents=True, exist_ok=True)
 
-    df, desc, digest = load(data_dir, args.name)
-    checks = check_blocks(df)
-    numeric = [v["name"] for v in desc["variables"] if v["kind"] == "numérique"]
-    onehot = [v["name"] for v in desc["variables"] if v["kind"] != "numérique"]
-    features = numeric + onehot
-    parts = {b: df[df.assignment == b].reset_index(drop=True) for b in BLOCKS + [UNSEEN]}
+    r = run(data_dir, args.name)
+    df, desc, digest, checks = r["df"], r["desc"], r["digest"], r["checks"]
+    parts, features = r["parts"], r["features"]
+    rates, overall, lr, rf = r["models"]
+    thresholds, results, block_scores = r["thresholds"], r["results"], r["block_scores"]
+    strategy_auc, strategy_auc_ok = r["strategy_auc"], r["strategy_auc_ok"]
+    importance, cases, sentence, items = r["importance"], r["cases"], r["sentence"], r["items"]
     print(f"Empreinte vérifiée ({digest[:16]}…), {len(df)} exemples, {len(features)} variables.")
-
-    rates, overall, lr, rf = fit_models(parts["TRAIN"], features)
-    print("Modèles entraînés.")
-
-    # seuils : validation seulement
-    val_scores = scores(parts["VALIDATION"], features, rates, overall, lr, rf)
-    val_returns = parts["VALIDATION"].return_rate.to_numpy()
-    thresholds = {"Tout accepter": {"threshold": None, "acceptedShare": 1.0,
-                                    "meanReturn": float(val_returns.mean())}}
-    for name in APPROACHES[1:]:
-        thresholds[name] = choose_threshold(val_scores[name], val_returns)
-
-    # test (une seule fois), puis actif jamais vu avec le meme seuil
-    results = {name: {} for name in APPROACHES}
-    block_scores = {}
-    for block in ["TEST", UNSEEN]:
-        s = scores(parts[block], features, rates, overall, lr, rf)
-        block_scores[block] = s
-        for name in APPROACHES:
-            results[name][block] = evaluate(parts[block], s[name], thresholds[name]["threshold"])
-    strategy_auc = results["Stratégie seule"]["TEST"]["auc"]
-    strategy_auc_ok = abs(strategy_auc - EXPECTED_STRATEGY_AUC) < 0.0005
     print(f"AUC test « stratégie seule » : {strategy_auc:.4f} (attendue {EXPECTED_STRATEGY_AUC}) "
           f"{'OK' if strategy_auc_ok else 'DIFFÉRENTE'}")
-
-    importance, base, cases = explain(rf, parts["TEST"], features, thresholds["Random Forest"]["threshold"])
-    sentence, items = verdict(results)
     print(sentence)
 
     y_test, y_unseen = parts["TEST"].label.to_numpy(), parts[UNSEEN].label.to_numpy()
@@ -476,12 +521,7 @@ def main():
                 "scikit-learn": sklearn.__version__, "shap": shap.__version__, "matplotlib": matplotlib.__version__,
                 "joblib": joblib.__version__}
 
-    metrics = {"generatedAt": now, "dataset": desc["csvFile"], "datasetSha256": digest, "blockChecks": checks,
-               "thresholds": thresholds, "results": results, "strategyBaselineAucTest": strategy_auc,
-               "strategyBaselineAucExpected": EXPECTED_STRATEGY_AUC, "strategyBaselineAucOk": strategy_auc_ok,
-               "verdict": sentence, "verdictItems": items,
-               "shapImportance": {f: float(v) for f, v in sorted(zip(features, importance), key=lambda x: -x[1])},
-               "explainedSignals": cases}
+    metrics = build_metrics(r, now)
     (out / "metrics.json").write_text(json.dumps(metrics, ensure_ascii=False, indent=2), encoding="utf-8")
 
     card = {"name": f"meta-labeling-{args.name}", "createdAt": now,

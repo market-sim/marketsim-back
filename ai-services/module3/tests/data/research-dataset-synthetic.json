@@ -1,0 +1,139 @@
+{
+  "name": "meta-labeling-synthetic",
+  "snapshotName": "synthetique",
+  "snapshotSha256": "0000000000000000000000000000000000000000000000000000000000000000",
+  "featureVersion": "m3-features-v1",
+  "datasetSha256": "3d67c0fc98e5bfad528879d8d9e3deef730c38b78beda531ace9435538b6629c",
+  "csvFile": "research-dataset-synthetic.csv",
+  "rows": 300,
+  "columns": 36,
+  "labeling": {
+    "label": "synthétique"
+  },
+  "split": {
+    "note": "synthétique"
+  },
+  "weights": "synthétique",
+  "variables": [
+    {
+      "name": "rsi_14",
+      "kind": "numérique",
+      "definition": "variable synthétique"
+    },
+    {
+      "name": "macd_hist_rel",
+      "kind": "numérique",
+      "definition": "variable synthétique"
+    },
+    {
+      "name": "dist_sma_20",
+      "kind": "numérique",
+      "definition": "variable synthétique"
+    },
+    {
+      "name": "dist_sma_50",
+      "kind": "numérique",
+      "definition": "variable synthétique"
+    },
+    {
+      "name": "dist_sma_200",
+      "kind": "numérique",
+      "definition": "variable synthétique"
+    },
+    {
+      "name": "vol_20",
+      "kind": "numérique",
+      "definition": "variable synthétique"
+    },
+    {
+      "name": "vol_60",
+      "kind": "numérique",
+      "definition": "variable synthétique"
+    },
+    {
+      "name": "ret_5",
+      "kind": "numérique",
+      "definition": "variable synthétique"
+    },
+    {
+      "name": "ret_20",
+      "kind": "numérique",
+      "definition": "variable synthétique"
+    },
+    {
+      "name": "ret_60",
+      "kind": "numérique",
+      "definition": "variable synthétique"
+    },
+    {
+      "name": "drawdown_252",
+      "kind": "numérique",
+      "definition": "variable synthétique"
+    },
+    {
+      "name": "bollinger_pos",
+      "kind": "numérique",
+      "definition": "variable synthétique"
+    },
+    {
+      "name": "atr_14_pct",
+      "kind": "numérique",
+      "definition": "variable synthétique"
+    },
+    {
+      "name": "close_location",
+      "kind": "numérique",
+      "definition": "variable synthétique"
+    },
+    {
+      "name": "gap_open",
+      "kind": "numérique",
+      "definition": "variable synthétique"
+    },
+    {
+      "name": "cat_etf",
+      "kind": "indicatrice 0/1",
+      "definition": "indicatrice synthétique"
+    },
+    {
+      "name": "cat_stock",
+      "kind": "indicatrice 0/1",
+      "definition": "indicatrice synthétique"
+    },
+    {
+      "name": "cat_crypto",
+      "kind": "indicatrice 0/1",
+      "definition": "indicatrice synthétique"
+    },
+    {
+      "name": "strat_sma_cross",
+      "kind": "indicatrice 0/1",
+      "definition": "indicatrice synthétique"
+    },
+    {
+      "name": "strat_ema_cross",
+      "kind": "indicatrice 0/1",
+      "definition": "indicatrice synthétique"
+    },
+    {
+      "name": "strat_rsi",
+      "kind": "indicatrice 0/1",
+      "definition": "indicatrice synthétique"
+    },
+    {
+      "name": "strat_macd",
+      "kind": "indicatrice 0/1",
+      "definition": "indicatrice synthétique"
+    },
+    {
+      "name": "strat_bollinger",
+      "kind": "indicatrice 0/1",
+      "definition": "indicatrice synthétique"
+    },
+    {
+      "name": "strat_buy_and_hold",
+      "kind": "indicatrice 0/1",
+      "definition": "indicatrice synthétique"
+    }
+  ]
+}

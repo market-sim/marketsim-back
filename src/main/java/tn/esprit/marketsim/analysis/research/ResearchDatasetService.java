@@ -76,7 +76,7 @@ public class ResearchDatasetService {
 
     /** Description du jeu de donnees (contenu du fichier JSON, sans les lignes). */
     public record Description(String name, Long snapshotId, String snapshotName, String snapshotSha256,
-                              String datasetSha256, String csvFile, int rows, int columns,
+                              String featureVersion, String datasetSha256, String csvFile, int rows, int columns,
                               Map<String, Object> labeling, Map<String, Object> split, String weights,
                               List<Map<String, String>> variables, List<BlockCount> countsByBlock,
                               Map<String, Integer> emptyValues, List<String> notes, LocalDateTime generatedAt) {
@@ -296,7 +296,7 @@ public class ResearchDatasetService {
                 "Valeur vide = non calculable (historique trop court, division par zéro), jamais inventée.",
                 "return_rate et pnl sont des résultats du trade (connus après la sortie) : ce ne sont pas des variables.");
         return new Description("meta-labeling-" + base, p.snapshot().getId(), p.snapshot().getName(),
-                p.snapshot().getSha256(), sha256(built.csv()), "research-dataset-" + base + ".csv", rows.size(),
+                p.snapshot().getSha256(), ResearchFeatures.VERSION, sha256(built.csv()), "research-dataset-" + base + ".csv", rows.size(),
                 header().size(), labeling, split, WEIGHT_DEFINITION, variables, blocks, empty, notes,
                 LocalDateTime.now().truncatedTo(ChronoUnit.SECONDS));
     }

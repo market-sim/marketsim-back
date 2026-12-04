@@ -16,6 +16,12 @@ import tn.esprit.marketsim.analysis.indicator.Indicators;
  */
 public final class ResearchFeatures {
 
+    /**
+     * Version de la definition des variables (noms, formules, ordre). A changer des qu'une variable change : un jeu
+     * de donnees enregistre garde la version avec laquelle il a ete construit.
+     */
+    public static final String VERSION = "m3-features-v1";
+
     private ResearchFeatures() {
     }
 

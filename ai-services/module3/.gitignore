@@ -1,0 +1,6 @@
+# caches Python (jamais dans le depot)
+__pycache__/
+.pytest_cache/
+# environnement virtuel et sorties : hors du depot (dossier marketsim-research)
+.venv*/
+model-*/
