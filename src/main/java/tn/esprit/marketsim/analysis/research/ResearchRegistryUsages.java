@@ -7,8 +7,8 @@ import org.springframework.stereotype.Component;
 import lombok.RequiredArgsConstructor;
 
 /**
- * Module 3, donnees de recherche : utilisations d'un instantane par les jeux de donnees et les modeles enregistres
- * ({@link ResearchSnapshotUsage}). Tant qu'il y en a une, l'instantane ne peut pas etre supprime (409).
+ * Module 3, donnees de recherche : utilisations d'un instantane par les jeux de donnees, les modeles et les regimes
+ * enregistres ({@link ResearchSnapshotUsage}). Tant qu'il y en a une, l'instantane ne peut pas etre supprime (409).
  */
 public final class ResearchRegistryUsages {
 
@@ -40,6 +40,20 @@ public final class ResearchRegistryUsages {
         public List<String> usagesOf(ResearchSnapshot snapshot) {
             return models.findByDataset_Snapshot(snapshot).stream()
                     .map(m -> "modèle « " + m.getName() + " »").toList();
+        }
+    }
+
+    /** Regimes de marche calcules sur les prix de l'instantane. */
+    @Component
+    @RequiredArgsConstructor
+    public static class RegimeUsage implements ResearchSnapshotUsage {
+
+        private final ResearchRegimeSetRepository regimeSets;
+
+        @Override
+        public List<String> usagesOf(ResearchSnapshot snapshot) {
+            return regimeSets.findBySnapshot(snapshot).stream()
+                    .map(r -> "régimes « " + r.getName() + " »").toList();
         }
     }
 }

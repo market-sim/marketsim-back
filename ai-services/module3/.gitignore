@@ -4,3 +4,4 @@ __pycache__/
 # environnement virtuel et sorties : hors du depot (dossier marketsim-research)
 .venv*/
 model-*/
+regimes-*/

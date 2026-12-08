@@ -1,22 +1,16 @@
 package tn.esprit.marketsim.analysis.research;
 
-import java.io.IOException;
-import java.io.UncheckedIOException;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeParseException;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
-import java.util.HexFormat;
 import java.util.List;
 
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import tn.esprit.marketsim.common.Hashing;
 import tn.esprit.marketsim.common.NotFoundException;
 import tn.esprit.marketsim.user.User;
 import tools.jackson.core.JacksonException;
@@ -50,7 +44,7 @@ public class ResearchRegistryService {
     private final ResearchModelRepository models;
     private final ResearchSnapshotRepository snapshots;
     private final JsonMapper json;
-    private final Path exportDir;
+    private final ResearchExportFiles files;
 
     public ResearchRegistryService(ResearchDatasetRepository datasets, ResearchModelRepository models,
                                    ResearchSnapshotRepository snapshots, JsonMapper json,
@@ -60,7 +54,7 @@ public class ResearchRegistryService {
         this.models = models;
         this.snapshots = snapshots;
         this.json = json;
-        this.exportDir = Path.of(exportDir).toAbsolutePath().normalize();
+        this.files = new ResearchExportFiles(exportDir);
     }
 
     public record RegisterDatasetRequest(String descriptionFile) {
@@ -232,51 +226,26 @@ public class ResearchRegistryService {
 
     // ----- fichiers -----
 
-    /** Chemin d'un fichier DANS le dossier d'export ; tout chemin qui en sort est refuse. */
+    /** Chemin d'un fichier DANS le dossier d'export ({@link ResearchExportFiles#inExportDir}). */
     Path inExportDir(String file) {
-        if (file == null || file.isBlank()) {
-            throw new IllegalArgumentException("Fichier manquant : donnez un chemin relatif au dossier d'export.");
-        }
-        Path path = exportDir.resolve(file.trim()).normalize();
-        if (!path.startsWith(exportDir)) {
-            throw new IllegalArgumentException("Le fichier doit se trouver dans le dossier d'export des données de "
-                    + "recherche (app.analysis.research.export-dir).");
-        }
-        if (!Files.isRegularFile(path)) {
-            throw new NotFoundException("Fichier introuvable dans le dossier d'export : " + relative(path));
-        }
-        return path;
+        return files.inExportDir(file);
     }
 
-    /** Chemin relatif au dossier d'export, avec des « / » (le meme sur toute machine). */
+    /** Chemin relatif au dossier d'export, avec des « / ». */
     String relative(Path path) {
-        return exportDir.relativize(path.toAbsolutePath().normalize()).toString().replace('\\', '/');
+        return files.relative(path);
     }
 
-    /** Empreinte du CSV comme a l'export : lignes jointes par un saut de ligne (independant des fins de ligne). */
     static String csvSha256(Path csv) {
-        try {
-            List<String> lines = Files.readAllLines(csv, StandardCharsets.UTF_8);
-            return Hashing.sha256Hex(String.join("\n", lines) + "\n");
-        } catch (IOException e) {
-            throw new UncheckedIOException("Lecture impossible : " + csv.getFileName(), e);
-        }
+        return ResearchExportFiles.csvSha256(csv);
     }
 
     static String fileSha256(Path file) {
-        try {
-            return HexFormat.of().formatHex(Hashing.sha256(Files.readAllBytes(file)));
-        } catch (IOException e) {
-            throw new UncheckedIOException("Lecture impossible : " + file.getFileName(), e);
-        }
+        return ResearchExportFiles.fileSha256(file);
     }
 
     private String readText(Path file) {
-        try {
-            return Files.readString(file, StandardCharsets.UTF_8);
-        } catch (IOException e) {
-            throw new UncheckedIOException("Lecture impossible : " + relative(file), e);
-        }
+        return ResearchExportFiles.readText(file);
     }
 
     private JsonNode readJson(Path file) {

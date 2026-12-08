@@ -56,6 +56,12 @@ import tn.esprit.marketsim.user.User;
  *   POST   /api/analysis/admin/research/models                     enregistre un modele depuis sa fiche ({ modelCardFile })
  *   GET    /api/analysis/admin/research/models                     modeles enregistres
  *   GET    /api/analysis/admin/research/models/{id}                modele avec ses metriques et sa fiche
+ *   POST   /api/analysis/admin/research/snapshots/{id}/prices/export       prix ajustes de l'instantane (CSV + JSON hors du depot)
+ *   POST   /api/analysis/admin/research/regimes                    enregistre des regimes calcules hors ligne ({ descriptionFile })
+ *   GET    /api/analysis/admin/research/regimes                    jeux de regimes enregistres
+ *   GET    /api/analysis/admin/research/regimes/{id}/series/{symbol}?from=&to=   regimes d'un instrument sur une periode
+ *   GET    /api/analysis/admin/research/regimes/{id}/performance   performance des strategies par regime au jour du signal
+ *   POST   /api/analysis/admin/research/regimes/{id}/performance/export   meme performance en JSON hors du depot
  * </pre>
  *
  * <p>Aucune route ne modifie un instantane.
@@ -79,6 +85,8 @@ public class ResearchAdminController {
     private final ResearchDatasetService datasets;
     private final ResearchYahooComparisonService yahoo;
     private final ResearchRegistryService registry;
+    private final ResearchPriceExportService priceExports;
+    private final ResearchRegimeService regimes;
 
     @GetMapping("/preview/{*symbol}")
     public ResearchPreview preview(@PathVariable String symbol,
@@ -217,6 +225,43 @@ public class ResearchAdminController {
     @GetMapping("/models/{id}")
     public ResearchRegistryService.ModelDetail registeredModel(@PathVariable Long id) {
         return registry.model(id);
+    }
+
+    // ----- regimes de marche (HMM hors ligne) -----
+
+    @PostMapping("/snapshots/{id}/prices/export")
+    public ResearchPriceExportService.ExportResult pricesExport(@PathVariable Long id) {
+        return priceExports.export(id);
+    }
+
+    @PostMapping("/regimes")
+    public ResearchRegimeService.RegimeSetView registerRegimes(
+            @RequestBody ResearchRegimeService.RegisterRequest request, @AuthenticationPrincipal User admin) {
+        return regimes.register(request, admin);
+    }
+
+    @GetMapping("/regimes")
+    public List<ResearchRegimeService.RegimeSetView> regimeSets() {
+        return regimes.list();
+    }
+
+    @GetMapping("/regimes/{id}/series/{*symbol}")
+    public ResearchRegimeService.Series regimeSeries(@PathVariable Long id, @PathVariable String symbol,
+                                                     @RequestParam(required = false)
+                                                     @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
+                                                     @RequestParam(required = false)
+                                                     @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to) {
+        return regimes.series(id, withoutLeadingSlash(symbol), from, to);
+    }
+
+    @GetMapping("/regimes/{id}/performance")
+    public ResearchRegimeService.Performance regimePerformance(@PathVariable Long id) {
+        return regimes.performance(id);
+    }
+
+    @PostMapping("/regimes/{id}/performance/export")
+    public ResearchRegimeService.PerformanceExport regimePerformanceExport(@PathVariable Long id) {
+        return regimes.exportPerformance(id);
     }
 
     /** {@code {*symbol}} commence par la barre qui le separe du segment precedent. */

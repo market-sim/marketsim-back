@@ -5,3 +5,6 @@ shap==0.51.0
 matplotlib==3.11.2
 joblib==1.6.0
 pytest==9.2.0
+hmmlearn==0.3.3
+scipy==1.17.1
+threadpoolctl==3.8.0

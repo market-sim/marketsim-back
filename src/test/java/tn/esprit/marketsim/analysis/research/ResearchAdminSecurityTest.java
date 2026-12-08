@@ -78,6 +78,12 @@ class ResearchAdminSecurityTest {
     @MockitoBean
     private ResearchRegistryService registry;
 
+    @MockitoBean
+    private ResearchPriceExportService priceExports;
+
+    @MockitoBean
+    private ResearchRegimeService regimes;
+
     /** Routes d'import, de qualite, d'instantanes, de comptage, de jeu de donnees et d'enregistrement. */
     static Stream<MockHttpServletRequestBuilder> importAndQualityRoutes() {
         String base = "/api/analysis/admin/research";
@@ -109,7 +115,14 @@ class ResearchAdminSecurityTest {
                 post(base + "/models").contentType(MediaType.APPLICATION_JSON)
                         .content("{\"modelCardFile\":\"model-pilote-v1/model_card.json\"}"),
                 get(base + "/models"),
-                get(base + "/models/1"));
+                get(base + "/models/1"),
+                post(base + "/snapshots/1/prices/export"),
+                post(base + "/regimes").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"descriptionFile\":\"research-regimes-pilote-v1.json\"}"),
+                get(base + "/regimes"),
+                get(base + "/regimes/1/series/BTC/USD").param("from", "2020-03-01").param("to", "2020-03-31"),
+                get(base + "/regimes/1/performance"),
+                post(base + "/regimes/1/performance/export"));
     }
 
     @ParameterizedTest
@@ -117,7 +130,7 @@ class ResearchAdminSecurityTest {
     void importAndQualityRoutesGive403ToAnOrdinaryUser(MockHttpServletRequestBuilder request) throws Exception {
         mvc.perform(request.with(as(Role.USER))).andExpect(status().isForbidden());
         verifyNoInteractions(imports, quality, snapshots, researchBacktests, tradeCounts, datasetExports,
-                yahooComparisons, registry);
+                yahooComparisons, registry, priceExports, regimes);
     }
 
     @ParameterizedTest
@@ -125,7 +138,7 @@ class ResearchAdminSecurityTest {
     void importAndQualityRoutesGive401WithoutToken(MockHttpServletRequestBuilder request) throws Exception {
         mvc.perform(request).andExpect(status().isUnauthorized());
         verifyNoInteractions(imports, quality, snapshots, researchBacktests, tradeCounts, datasetExports,
-                yahooComparisons, registry);
+                yahooComparisons, registry, priceExports, regimes);
     }
 
     @Test
@@ -155,6 +168,16 @@ class ResearchAdminSecurityTest {
         mvc.perform(get("/api/analysis/admin/research/quality/BTC/USD").with(as(Role.ADMIN)))
                 .andExpect(status().isOk());
         verify(quality).report("BTC/USD");
+    }
+
+    @Test
+    void regimeSeriesKeepTheSlashOfTheSymbolAndTheDates() throws Exception {
+        mvc.perform(get("/api/analysis/admin/research/regimes/2/series/BTC/USD").param("from", "2020-03-01")
+                .param("to", "2020-03-31").with(as(Role.ADMIN))).andExpect(status().isOk());
+        verify(regimes).series(2L, "BTC/USD", LocalDate.of(2020, 3, 1), LocalDate.of(2020, 3, 31));
+        mvc.perform(get("/api/analysis/admin/research/regimes/2/series/SPY").with(as(Role.ADMIN)))
+                .andExpect(status().isOk());
+        verify(regimes).series(2L, "SPY", null, null);
     }
 
     @Test
