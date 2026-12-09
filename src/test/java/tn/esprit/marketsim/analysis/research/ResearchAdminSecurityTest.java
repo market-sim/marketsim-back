@@ -107,6 +107,7 @@ class ResearchAdminSecurityTest {
                 post(base + "/snapshots/1/trade-count/export"),
                 get(base + "/snapshots/1/dataset"),
                 post(base + "/snapshots/1/dataset/export"),
+                post(base + "/snapshots/1/dataset/export-all"),
                 post(base + "/snapshots/1/yahoo-comparison").contentType(MediaType.APPLICATION_JSON)
                         .content("{\"symbol\":\"AAPL\"}"),
                 post(base + "/datasets").contentType(MediaType.APPLICATION_JSON)

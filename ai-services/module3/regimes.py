@@ -169,21 +169,23 @@ def name_states(mean_return, mean_vol):
     return [slot[i] for i in range(k)], [label[i] for i in range(k)]
 
 
-def regimes_for(symbol, dates, close, seeds=SEEDS):
+def regimes_for(symbol, dates, close, seeds=SEEDS, window=None):
     """
     Tout le calcul d'un instrument : variables, apprentissage, filtre avant, nommage. Sur un seul coeur : en
     parallele, OpenBLAS change l'ordre des additions et les derniers chiffres (vu : 3e-13 sur une probabilite).
+    window : (debut, fin) inclus de l'apprentissage ; par defaut celui de la phase 3 (training_window). La validation
+    glissante (walk_forward.py) passe la fenetre de chaque pli.
     """
     with threadpool_limits(limits=1):
-        return _regimes_for(symbol, dates, close, seeds)
+        return _regimes_for(symbol, dates, close, seeds, window)
 
 
-def _regimes_for(symbol, dates, close, seeds):
+def _regimes_for(symbol, dates, close, seeds, window=None):
     log_ret, vol = features(close)
     valid = ~np.isnan(vol)
     d = pd.DatetimeIndex(dates)[valid]
     x = np.column_stack([log_ret[valid], vol[valid]])
-    start, end = training_window(symbol)
+    start, end = training_window(symbol) if window is None else window
     train = (d >= start) & (d <= end)
     mean, std = x[train].mean(axis=0), x[train].std(axis=0, ddof=0)
     xs = (x - mean) / std

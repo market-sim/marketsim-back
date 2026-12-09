@@ -116,4 +116,52 @@ class ResearchDatasetServiceTest {
         assertEquals(rows.size() + 1, csv.size());
         csv.forEach(line -> assertEquals(columns, line.split(",", -1).length, line));
     }
+
+    /**
+     * Jeu complet (phase 4) : tous les trades fermes par leur strategie, purges et marges compris ; les lignes gardees
+     * sont exactement celles du jeu de meta-labeling (memes variables, meme poids) ; aucun trade ferme de force.
+     */
+    @Test
+    void theCompleteDatasetAddsPurgedAndMarginTradesAndKeepsTheOtherRowsUnchanged() {
+        Prepared p = prepared();
+        List<Row> kept = ResearchDatasetService.rows(p, CATEGORIES);
+        List<Row> all = ResearchDatasetService.rows(p, CATEGORIES, ResearchDatasetService.Scope.ALL_CLOSED);
+
+        long closed = p.examples().stream()
+                .filter(e -> e.exclusion() != ResearchDatasetSplit.Exclusion.END_OF_PERIOD).count();
+        long removed = p.examples().stream().filter(e -> e.exclusion() == ResearchDatasetSplit.Exclusion.PURGE
+                || e.exclusion() == ResearchDatasetSplit.Exclusion.MARGIN).count();
+        assertEquals(closed, all.size());
+        assertEquals(kept.size() + removed, all.size());
+        assertTrue(removed > 0, "le cas synthetique doit contenir des trades purges ou dans la marge");
+        assertTrue(p.examples().stream().anyMatch(e -> e.exclusion() == ResearchDatasetSplit.Exclusion.END_OF_PERIOD),
+                "le cas synthetique doit contenir des trades fermes en fin de periode");
+
+        // lignes gardees : identiques champ a champ, poids compris
+        List<Row> keptInAll = all.stream().filter(r -> r.exclusion() == null).toList();
+        assertEquals(kept.size(), keptInAll.size());
+        for (int i = 0; i < kept.size(); i++) {
+            Row a = kept.get(i);
+            Row b = keptInAll.get(i);
+            assertEquals(a.id(), b.id());
+            assertEquals(Double.doubleToLongBits(a.weight()), Double.doubleToLongBits(b.weight()), a.id());
+            assertEquals(Arrays.toString(a.features()), Arrays.toString(b.features()), a.id());
+            assertEquals(a.label(), b.label());
+            assertEquals(a.returnRate(), b.returnRate());
+        }
+        // lignes ajoutees : purge ou marge, jamais une fin de periode
+        all.stream().filter(r -> r.exclusion() != null).forEach(r -> assertTrue(
+                r.exclusion() == ResearchDatasetSplit.Exclusion.PURGE
+                        || r.exclusion() == ResearchDatasetSplit.Exclusion.MARGIN, r.id()));
+
+        // CSV : colonne exclusion apres assignment ; le CSV du jeu de meta-labeling ne change pas
+        List<String> csv = ResearchDatasetService.csv(all, ResearchDatasetService.Scope.ALL_CLOSED);
+        List<String> header = ResearchDatasetService.header(ResearchDatasetService.Scope.ALL_CLOSED);
+        assertEquals(ResearchDatasetService.header().size() + 1, header.size());
+        assertEquals(header.indexOf("assignment") + 1, header.indexOf("exclusion"));
+        assertEquals(String.join(",", header), csv.get(0));
+        csv.forEach(line -> assertEquals(header.size(), line.split(",", -1).length, line));
+        assertEquals(ResearchDatasetService.csv(kept), ResearchDatasetService.csv(kept, ResearchDatasetService.Scope.KEPT));
+        assertTrue(csv.stream().skip(1).anyMatch(line -> line.contains(",PURGE,") || line.contains(",MARGIN,")));
+    }
 }

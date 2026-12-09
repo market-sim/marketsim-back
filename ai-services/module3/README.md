@@ -1,8 +1,9 @@
-# Module 3 — scripts hors ligne : meta-labeling et régimes de volatilité
+# Module 3 — scripts hors ligne : meta-labeling, régimes de volatilité, validation glissante
 
-Deux scripts, lancés à la main, jamais branchés à l'application :
+Trois scripts, lancés à la main, jamais branchés à l'application :
 - `meta_labeling.py` : modèle de meta-labeling (ci-dessous) ;
-- `regimes.py` : régimes de volatilité par un HMM (section « Régimes de volatilité »).
+- `regimes.py` : régimes de volatilité par un HMM (section « Régimes de volatilité ») ;
+- `walk_forward.py` : validation glissante du meta-labeling, avec ou sans régimes (section « Validation glissante »).
 
 ## Meta-labeling
 
@@ -89,10 +90,69 @@ C:\Users\Acer\marketsim-research\.venv-m3\Scripts\python.exe regimes.py report -
   stratégies par régime, exporter d'abord `research-regime-performance-<nom>.json` par
   `POST /api/analysis/admin/research/regimes/{id}/performance/export`.
 
+## Validation glissante (`walk_forward.py`)
+
+Évalue 12 configurations de meta-labeling sur 6 blocs de validation de 2 ans (2009-2010 … 2019-2020), 13 instruments.
+
+- **Règle 1** : rien de 2021 ni d'après, ni pour choisir ni pour afficher. Un trade n'est gardé que s'il est fermé
+  avant le 2021-01-01, et BTC/USD (actif jamais vu) est écarté. Le script s'arrête si une telle ligne entre dans le
+  calcul.
+- **Pli Y** (validation [Y, Y+2)) : entraînement = trades entrés ET sortis avant Y (purge exacte), et entrés avant
+  les 20 dernières séances de leur instrument avant Y (marge). Tout est appris sur ces seules lignes : poids
+  d'unicité (recalculés, même formule que le back), médianes et mise à l'échelle, HMM des régimes (réappris sur les
+  prix d'avant Y, même procédure que `regimes.py`, jamais celui de la phase 3), modèle.
+- **Seuil du pli Y** : choisi avec le modèle de la frontière Y−2, sur la fin chronologique de l'entraînement du pli
+  (trades entrés dans [Y−2, Y)), jamais sur le bloc de validation. Même règle que `meta_labeling.py` : rendement
+  moyen maximal, avec au moins 30 % de signaux acceptés.
+- **Candidats**, fixés d'avance : variables `m3-features-v1` ou `m3-features-v2` (v1 + probabilités des 3 régimes au
+  jour du signal + séances depuis le dernier changement de régime) ; régression logistique (C 0,1 ou 1), Random
+  Forest (500 arbres, feuilles de 25 ou 100), HistGradientBoosting (profondeur 2 ou 4).
+- **Mesures** par pli, non pondérées : AUC, Brier, part acceptée, rendement net moyen des trades acceptés, écart à
+  « tout accepter ». Par configuration : moyenne et écart-type sur les 6 plis, plis gagnés, intervalle bootstrap à
+  95 % (tirage par mois d'entrée, 2 000 tirages, graine 42).
+- **Règle de choix**, écrite avant le calcul : meilleur écart moyen, à condition qu'il soit > 0 et que la
+  configuration batte « tout accepter » dans au moins 4 plis sur 6 ; sinon « pas d'amélioration ».
+
+### Données d'entrée
+
+- `research-dataset-all-<nom>.csv` et `.json` : jeu **complet** (trades purgés et dans la marge compris, colonne
+  `exclusion`), produit par `POST /api/analysis/admin/research/snapshots/{id}/dataset/export-all`. Le jeu de
+  meta-labeling (`research-dataset-<nom>.csv`) ne suffit pas : la purge et la marge dépendent de la frontière.
+- `research-prices-<nom>.csv` et `.json` (voir « Régimes de volatilité »).
+- Facultatif : `research-dataset-<nom>.csv`, pour vérifier qu'à la frontière 2018-01-01 le script retrouve
+  exactement les exemples d'entraînement du back.
+- Facultatif : `research-regimes-<nom>.csv` et `.json` (régimes de la phase 3), lus en lecture seule pour le
+  diagnostic d'occupation des états. Leur empreinte et leur instantané sont vérifiés ; la règle 1 s'applique à la
+  lecture. Ils ne servent à aucun calcul.
+
+### Lancement
+
+```powershell
+C:\Users\Acer\marketsim-research\.venv-m3\Scripts\python.exe walk_forward.py --data-dir C:\Users\Acer\marketsim-research --name pilote-v1
+```
+
+Sorties dans `<data-dir>\walkforward-<nom>\`, hors du dépôt :
+- `folds.csv` : une ligne par configuration et par pli ;
+- `configurations.csv` : une ligne par configuration ;
+- `description.json` : entrées et empreintes, règles, HMM de chaque frontière, résultats, versions et `pip freeze` ;
+- `hmm_occupancy.csv` : part des jours où chaque état des HMM est le plus probable, par instrument, frontière et
+  période (apprentissage, puis les 2 ans suivants), plus les HMM de la phase 3 ; un état sous 2 % est signalé ;
+- `report.html`.
+
+**Diagnostics ajoutés après les résultats** (section du rapport et clé `diagnosticsAddedAfterResults` de la
+description), pour l'affichage seulement : configuration retenue contre « stratégie seule » (IC apparié, mêmes
+tirages), le même modèle avec l'autre version des variables, parts acceptées sur la fenêtre de choix et en
+validation, occupation des états des HMM. Ils ne changent ni les règles, ni les calculs, ni `folds.csv`, ni
+`configurations.csv`.
+
+Un seul cœur, comme `regimes.py`. Lancer sans `-I` : le script importe `meta_labeling.py` et `regimes.py` depuis son
+dossier.
+
 ## Tests
 
 ```powershell
 C:\Users\Acer\marketsim-research\.venv-m3\Scripts\python.exe -m pytest tests -q -p no:cacheprovider
 ```
 
-Données synthétiques seulement : aucune donnée réelle dans le dépôt.
+Données synthétiques seulement : aucune donnée réelle dans le dépôt. Les tests de `walk_forward.py` font leurs
+lancements complets sur 3 plis et avec des modèles réduits (environ 2 min pour les 35 tests).

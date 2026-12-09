@@ -50,6 +50,7 @@ import tn.esprit.marketsim.user.User;
  *   POST   /api/analysis/admin/research/snapshots/{id}/trade-count/export   meme comptage en CSV, dans un dossier hors du depot
  *   GET    /api/analysis/admin/research/snapshots/{id}/dataset     description du jeu de meta-labeling (rien n'est ecrit)
  *   POST   /api/analysis/admin/research/snapshots/{id}/dataset/export      jeu de meta-labeling : CSV + JSON hors du depot
+ *   POST   /api/analysis/admin/research/snapshots/{id}/dataset/export-all  jeu complet (tous les trades fermes par leur strategie, pour la validation glissante)
  *   POST   /api/analysis/admin/research/snapshots/{id}/yahoo-comparison    memes backtests sur Tiingo et sur Yahoo ({ symbol, type? })
  *   POST   /api/analysis/admin/research/datasets                   enregistre un jeu exporte ({ descriptionFile })
  *   GET    /api/analysis/admin/research/datasets                   jeux de donnees enregistres
@@ -190,6 +191,11 @@ public class ResearchAdminController {
     @PostMapping("/snapshots/{id}/dataset/export")
     public ResearchDatasetService.ExportResult datasetExport(@PathVariable Long id) {
         return datasets.export(id);
+    }
+
+    @PostMapping("/snapshots/{id}/dataset/export-all")
+    public ResearchDatasetService.ExportResult datasetExportAll(@PathVariable Long id) {
+        return datasets.exportAllClosed(id);
     }
 
     // ----- comparaison avec Yahoo, jeux de donnees et modeles enregistres -----
