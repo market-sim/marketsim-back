@@ -43,7 +43,7 @@ public class ResearchCatalogInitializer implements CommandLineRunner {
      */
     int fillMinStartDates() {
         int filled = 0;
-        for (ResearchInstrument expected : ResearchCatalog.pilot()) {
+        for (ResearchInstrument expected : ResearchCatalog.all()) {
             if (expected.getMinStartDate() == null) {
                 continue;
             }
@@ -59,7 +59,7 @@ public class ResearchCatalogInitializer implements CommandLineRunner {
 
     /** Cree les instruments du catalogue absents de la base ; renvoie leur nombre. */
     int createMissing() {
-        List<ResearchInstrument> missing = ResearchCatalog.pilot().stream()
+        List<ResearchInstrument> missing = ResearchCatalog.all().stream()
                 .filter(i -> !instruments.existsBySymbol(i.getSymbol()))
                 .toList();
         instruments.saveAll(missing);

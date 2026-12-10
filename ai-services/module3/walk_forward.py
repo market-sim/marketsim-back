@@ -311,9 +311,18 @@ def regime_features(prices, frontier, seeds=rg.SEEDS):
     Pour chaque instrument : HMM appris sur les seules seances avant la frontiere (procedure de la phase 3), filtre
     avant sur toute la serie coupee ; probabilites des 3 cases et nombre de seances depuis le dernier changement du
     regime le plus probable (0 le jour du changement). Moins de MIN_HMM_SESSIONS seances d'apprentissage : pas de
-    regime (valeurs vides).
+    regime (valeurs vides). C'est fit_regimes puis regime_table (separes a la phase 5, memes calculs).
     """
-    tables, info = [], {}
+    fitted, info = fit_regimes(prices, frontier, seeds)
+    return regime_table(fitted, prices), info
+
+
+def fit_regimes(prices, frontier, seeds=rg.SEEDS):
+    """
+    APPRENTISSAGE seul : un HMM par instrument, sur ses seules seances avant la frontiere. Renvoie les modeles appris
+    (instruments avec au moins MIN_HMM_SESSIONS seances d'apprentissage) et leur description.
+    """
+    fitted, info = {}, {}
     end = frontier - pd.Timedelta(days=1)
     for symbol, part in prices.groupby("symbol", sort=True):
         dates, close = part.date.to_numpy(), part.adj_close.to_numpy()
@@ -322,7 +331,26 @@ def regime_features(prices, frontier, seeds=rg.SEEDS):
         if n_train < MIN_HMM_SESSIONS:
             info[symbol] = {"trained": False, "trainSessions": n_train}
             continue
-        d, p, _, hmm = rg.regimes_for(symbol, dates, close, seeds, window=(pd.Timestamp.min, end))
+        hmm = rg.fit_regime_model(symbol, dates, close, seeds, window=(pd.Timestamp.min, end))
+        fitted[symbol] = hmm
+        info[symbol] = {"trained": True, "trainSessions": n_train, "trainFrom": hmm["trainFrom"],
+                        "trainTo": hmm["trainTo"], "bestSeed": hmm["bestSeed"],
+                        "bestLogLikelihood": hmm["bestLogLikelihood"],
+                        "states": [{k: s[k] for k in ("label", "meanReturn", "meanVolatility", "persistence")}
+                                   for s in hmm["states"]]}
+    return fitted, info
+
+
+def regime_table(fitted, prices):
+    """
+    APPLICATION seule : filtre avant de chaque HMM appris sur la serie de son instrument (sans rien reapprendre) ;
+    probabilites des 3 cases et age du regime. Un instrument sans HMM appris est absent de la table.
+    """
+    tables = []
+    for symbol, part in prices.groupby("symbol", sort=True):
+        if symbol not in fitted:
+            continue
+        d, p, _ = rg.apply_regime_model(fitted[symbol], part.date.to_numpy(), part.adj_close.to_numpy())
         most = p.argmax(axis=1)
         age = np.zeros(len(most), dtype=np.int64)
         for t in range(1, len(most)):
@@ -330,14 +358,8 @@ def regime_features(prices, frontier, seeds=rg.SEEDS):
         tables.append(pd.DataFrame({"symbol": symbol, "signal_date": d, REGIME_COLUMNS[0]: p[:, 0],
                                     REGIME_COLUMNS[1]: p[:, 1], REGIME_COLUMNS[2]: p[:, 2],
                                     REGIME_COLUMNS[3]: age.astype(float)}))
-        info[symbol] = {"trained": True, "trainSessions": n_train, "trainFrom": hmm["trainFrom"],
-                        "trainTo": hmm["trainTo"], "bestSeed": hmm["bestSeed"],
-                        "bestLogLikelihood": hmm["bestLogLikelihood"],
-                        "states": [{k: s[k] for k in ("label", "meanReturn", "meanVolatility", "persistence")}
-                                   for s in hmm["states"]]}
-    table = pd.concat(tables, ignore_index=True) if tables else pd.DataFrame(
+    return pd.concat(tables, ignore_index=True) if tables else pd.DataFrame(
         columns=["symbol", "signal_date"] + REGIME_COLUMNS)
-    return table, info
 
 
 def with_regimes(rows, table):
@@ -349,6 +371,12 @@ def with_regimes(rows, table):
 # ===================== modeles, seuils, mesures =====================
 
 def fit_predict(kind, params, x_train, y, w, x_pred):
+    """Apprentissage (fit_model) puis prediction (predict), separes a la phase 5 sans changer les calculs."""
+    return predict(fit_model(kind, params, x_train, y, w), x_pred)
+
+
+def fit_model(kind, params, x_train, y, w):
+    """APPRENTISSAGE seul, avec les poids d'unicite. Renvoie le modele appris."""
     model = make_model(kind, params)
     if kind == "LR":
         model.fit(x_train, y, model__sample_weight=w)
@@ -356,7 +384,12 @@ def fit_predict(kind, params, x_train, y, w, x_pred):
         model.fit(x_train, y, sample_weight=w)
     if kind == "RF":
         model.set_params(n_jobs=1)          # prediction sur un seul coeur : memes probabilites a chaque lancement
-    return model.predict_proba(x_pred)[:, 1]
+    return model
+
+
+def predict(model, x):
+    """PREDICTION seule : probabilite de gain de chaque ligne."""
+    return model.predict_proba(x)[:, 1]
 
 
 def evaluate_fold(p, y, r, threshold):

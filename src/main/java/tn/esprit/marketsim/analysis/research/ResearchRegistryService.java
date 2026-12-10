@@ -194,14 +194,14 @@ public class ResearchRegistryService {
         if (models.existsByJoblibSha256(joblibSha)) {
             throw new ResearchConflictException("Ce modèle (fichier " + relative(joblibPath) + ") est déjà enregistré.");
         }
-        JsonNode threshold = card.path("threshold").path("values").path(MAIN_MODEL).path("threshold");
+        CardModel read = cardModel(card);
 
         ResearchModel model = new ResearchModel();
         model.setDataset(dataset);
         model.setName(text(card, "name"));
-        model.setModelType(ResearchModelType.RANDOM_FOREST);
-        model.setParamsJson(json.writeValueAsString(card.path("models").path("randomForest")));
-        model.setThreshold(threshold.isNumber() ? threshold.doubleValue() : null);
+        model.setModelType(read.type());
+        model.setParamsJson(json.writeValueAsString(read.params()));
+        model.setThreshold(read.threshold());
         model.setMetricsJson(metricsText);
         model.setModelCardJson(cardText);
         model.setJoblibFile(relative(joblibPath));
@@ -211,6 +211,43 @@ public class ResearchRegistryService {
         model.setRegisteredById(admin == null ? null : admin.getId());
         model.setRegisteredByEmail(admin == null || admin.getEmail() == null ? "inconnu" : admin.getEmail());
         return detail(models.save(model));
+    }
+
+    /** Type, parametres et seuil d'un modele, tels que lus dans sa fiche. */
+    record CardModel(ResearchModelType type, JsonNode params, Double threshold) {
+    }
+
+    /**
+     * Fiche recente (phase 5, holdout.py) : type, parametres et seuil donnes directement par les champs
+     * {@code modelType}, {@code params} et {@code threshold} (nombre, ou null sans seuil). Ancienne fiche, sans
+     * {@code modelType} (phase 1, meta_labeling.py) : lue comme avant, Random Forest, parametres dans
+     * {@code models.randomForest}, seuil dans {@code threshold.values["Random Forest"]}.
+     *
+     * @throws IllegalArgumentException type inconnu, parametres absents ou seuil non numerique (400)
+     */
+    static CardModel cardModel(JsonNode card) {
+        JsonNode type = card.path("modelType");
+        if (type.isMissingNode() || type.isNull()) {
+            JsonNode threshold = card.path("threshold").path("values").path(MAIN_MODEL).path("threshold");
+            return new CardModel(ResearchModelType.RANDOM_FOREST, card.path("models").path("randomForest"),
+                    threshold.isNumber() ? threshold.doubleValue() : null);
+        }
+        ResearchModelType modelType;
+        try {
+            modelType = ResearchModelType.valueOf(type.asString(""));
+        } catch (IllegalArgumentException e) {
+            throw new IllegalArgumentException("Type de modèle inconnu dans la fiche : « " + type.asString("")
+                    + " » (types connus : " + java.util.Arrays.toString(ResearchModelType.values()) + ").");
+        }
+        JsonNode params = card.path("params");
+        if (!params.isObject()) {
+            throw new IllegalArgumentException("Champ « params » absent de la fiche du modèle.");
+        }
+        JsonNode threshold = card.path("threshold");
+        if (!threshold.isNumber() && !threshold.isNull()) {
+            throw new IllegalArgumentException("Champ « threshold » de la fiche du modèle absent ou non numérique.");
+        }
+        return new CardModel(modelType, params, threshold.isNumber() ? threshold.doubleValue() : null);
     }
 
     @Transactional(readOnly = true)

@@ -107,6 +107,62 @@ class ResearchCatalogTest {
     }
 
     @Test
+    void extendedHasTheTwentySixNewInstrumentsOnce() {
+        List<String> symbols = ResearchCatalog.extended().stream().map(ResearchInstrument::getSymbol).toList();
+        assertEquals(List.of("XLB", "XLE", "XLF", "XLI", "XLK", "XLP", "XLU", "XLV", "XLY",
+                "EWJ", "EWG", "EWU", "EWC", "FXI", "EWZ", "IEF", "LQD", "HYG", "TIP", "SLV", "USO", "DBA",
+                "INTC", "MCD", "MO", "C"), symbols);
+        assertEquals(26, symbols.stream().distinct().count());
+        List<String> pilot = ResearchCatalog.pilot().stream().map(ResearchInstrument::getSymbol).toList();
+        symbols.forEach(s -> assertFalse(pilot.contains(s), s + " est déjà un instrument du pilote"));
+    }
+
+    @Test
+    void extendedInstrumentsAreEtfsAndStocksOnTheEquityRouteWithoutLinkOrMinimumStart() {
+        List<ResearchInstrument> extended = ResearchCatalog.extended();
+        assertEquals(22, extended.stream().filter(i -> i.getCategory() == ResearchCategory.ETF).count());
+        assertEquals(4, extended.stream().filter(i -> i.getCategory() == ResearchCategory.STOCK).count());
+        for (ResearchInstrument i : extended) {
+            assertEquals(ProviderRoute.EQUITY, i.getRoute(), i.getSymbol());
+            assertEquals(TradingCalendar.TRADING_DAYS, i.getCalendar(), i.getSymbol());
+            assertEquals(i.getSymbol(), i.getProviderTicker(), i.getSymbol());
+            assertEquals(ResearchProvider.TIINGO, i.getProvider(), i.getSymbol());
+            assertTrue(i.isVolumeRelevant() && i.isActive(), i.getSymbol());
+            assertNull(i.getAppSymbol(), i.getSymbol());
+            assertNull(i.getMinStartDate(), i.getSymbol());
+            assertTrue(!i.getName().isBlank() && i.getName().length() <= 100, i.getSymbol());
+            assertTrue(!i.getRepresents().isBlank() && i.getRepresents().length() <= 120, i.getSymbol());
+        }
+    }
+
+    @Test
+    void substitutesAreDbbThenUngOnTheEquityRoute() {
+        List<ResearchInstrument> substitutes = ResearchCatalog.substitutes();
+        assertEquals(List.of("DBB", "UNG"), substitutes.stream().map(ResearchInstrument::getSymbol).toList());
+        for (ResearchInstrument i : substitutes) {
+            assertEquals(ResearchCategory.ETF, i.getCategory(), i.getSymbol());
+            assertEquals(ProviderRoute.EQUITY, i.getRoute(), i.getSymbol());
+            assertEquals(TradingCalendar.TRADING_DAYS, i.getCalendar(), i.getSymbol());
+            assertEquals(i.getSymbol(), i.getProviderTicker(), i.getSymbol());
+            assertTrue(i.isVolumeRelevant() && i.isActive(), i.getSymbol());
+            assertNull(i.getAppSymbol(), i.getSymbol());
+            assertNull(i.getMinStartDate(), i.getSymbol());
+        }
+    }
+
+    @Test
+    void allIsThePilotThenTheExtendedTestThenTheSubstitutes() {
+        List<String> all = ResearchCatalog.all().stream().map(ResearchInstrument::getSymbol).toList();
+        assertEquals(42, all.size());
+        assertEquals(42, all.stream().distinct().count());
+        assertEquals("SPY", all.get(0));
+        assertEquals("BTC/USD", all.get(13));
+        assertEquals("XLB", all.get(14));
+        assertEquals("C", all.get(39));
+        assertEquals(List.of("DBB", "UNG"), all.subList(40, 42));
+    }
+
+    @Test
     void requestedStartIsTheThirdOfJanuary2000() {
         assertEquals(LocalDate.of(2000, 1, 3), ResearchCatalog.REQUESTED_START);
     }

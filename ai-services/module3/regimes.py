@@ -175,12 +175,47 @@ def regimes_for(symbol, dates, close, seeds=SEEDS, window=None):
     parallele, OpenBLAS change l'ordre des additions et les derniers chiffres (vu : 3e-13 sur une probabilite).
     window : (debut, fin) inclus de l'apprentissage ; par defaut celui de la phase 3 (training_window). La validation
     glissante (walk_forward.py) passe la fenetre de chaque pli.
+    C'est l'apprentissage (fit_regime_model) puis l'application (apply_regime_model) sur la meme serie : memes calculs,
+    dans le meme ordre, qu'avant leur separation (phase 5).
     """
     with threadpool_limits(limits=1):
         return _regimes_for(symbol, dates, close, seeds, window)
 
 
 def _regimes_for(symbol, dates, close, seeds, window=None):
+    fitted = _fit_regime_model(symbol, dates, close, seeds, window)
+    d, p, regime = _apply_regime_model(fitted, dates, close)
+    start, end = fitted["window"]
+    train = (d >= start) & (d <= end)
+    train_most = p.argmax(axis=1)[train]
+    model, order = fitted["model"], fitted["order"]
+    states = []
+    for s, state in enumerate(fitted["states"]):
+        states.append({"slot": state["slot"], "label": state["label"], "labelFr": state["labelFr"],
+                       "meanReturn": state["meanReturn"], "meanVolatility": state["meanVolatility"],
+                       "trainShare": float(np.mean(train_most == s)),
+                       "persistence": state["persistence"]})
+    info = {"trainFrom": fitted["trainFrom"], "trainTo": fitted["trainTo"], "trainRows": fitted["trainRows"],
+            "rows": int(len(d)), "seeds": fitted["seeds"], "bestSeed": fitted["bestSeed"],
+            "bestLogLikelihood": fitted["bestLogLikelihood"],
+            "scaler": {"mean": fitted["mean"].tolist(), "std": fitted["std"].tolist()},
+            "states": states,
+            "transition": model.transmat_[np.ix_(order, order)].tolist(),
+            "startProbabilities": model.startprob_[order].tolist()}
+    return d, p, regime, info
+
+
+def fit_regime_model(symbol, dates, close, seeds=SEEDS, window=None):
+    """
+    APPRENTISSAGE seul (phase 5) : variables, mise a l'echelle et HMM appris sur la fenetre, nommage des etats.
+    Renvoie tout ce qu'il faut pour appliquer le modele plus tard (apply_regime_model) a une serie plus longue,
+    sans rien reapprendre : HMM, moyenne et ecart-type de l'entrainement, ordre des cases, noms.
+    """
+    with threadpool_limits(limits=1):
+        return _fit_regime_model(symbol, dates, close, seeds, window)
+
+
+def _fit_regime_model(symbol, dates, close, seeds, window=None):
     log_ret, vol = features(close)
     valid = ~np.isnan(vol)
     d = pd.DatetimeIndex(dates)[valid]
@@ -190,28 +225,40 @@ def _regimes_for(symbol, dates, close, seeds, window=None):
     mean, std = x[train].mean(axis=0), x[train].std(axis=0, ddof=0)
     xs = (x - mean) / std
     model, ll, seed, tried = fit_best(xs[train], seeds)
-    probs = forward_filter(model, xs)
 
     means = model.means_ * std + mean                                    # unites d'origine
     slots, labels = name_states(means[:, 0], means[:, 1])
     order = np.argsort(slots)                                            # etats ranges par case
+    states = [{"slot": SLOTS[s], "label": labels[i], "labelFr": LABELS_FR[labels[i]],
+               "meanReturn": float(means[i, 0]), "meanVolatility": float(means[i, 1]),
+               "persistence": float(model.transmat_[i, i])} for s, i in enumerate(order)]
+    return {"symbol": symbol, "model": model, "mean": mean, "std": std, "order": order, "labels": labels,
+            "window": (start, end), "trainFrom": str(d[train][0].date()), "trainTo": str(d[train][-1].date()),
+            "trainRows": int(train.sum()), "seeds": tried, "bestSeed": seed, "bestLogLikelihood": ll,
+            "states": states}
+
+
+def apply_regime_model(fitted, dates, close):
+    """
+    APPLICATION seule (phase 5) : variables de la serie, mise a l'echelle de l'ENTRAINEMENT, filtre avant, etats
+    ranges par case. Aucun apprentissage. Renvoie (dates, probabilites par case, regime le plus probable).
+    """
+    with threadpool_limits(limits=1):
+        return _apply_regime_model(fitted, dates, close)
+
+
+def _apply_regime_model(fitted, dates, close):
+    log_ret, vol = features(close)
+    valid = ~np.isnan(vol)
+    d = pd.DatetimeIndex(dates)[valid]
+    x = np.column_stack([log_ret[valid], vol[valid]])
+    xs = (x - fitted["mean"]) / fitted["std"]
+    probs = forward_filter(fitted["model"], xs)
+    order, labels = fitted["order"], fitted["labels"]
     p = probs[:, order]
     names = [labels[i] for i in order]
     most = p.argmax(axis=1)
-    train_most = most[train]
-    states = []
-    for s, i in enumerate(order):
-        states.append({"slot": SLOTS[s], "label": labels[i], "labelFr": LABELS_FR[labels[i]],
-                       "meanReturn": float(means[i, 0]), "meanVolatility": float(means[i, 1]),
-                       "trainShare": float(np.mean(train_most == s)),
-                       "persistence": float(model.transmat_[i, i])})
-    info = {"trainFrom": str(d[train][0].date()), "trainTo": str(d[train][-1].date()), "trainRows": int(train.sum()),
-            "rows": int(len(d)), "seeds": tried, "bestSeed": seed, "bestLogLikelihood": ll,
-            "scaler": {"mean": mean.tolist(), "std": std.tolist()},
-            "states": states,
-            "transition": model.transmat_[np.ix_(order, order)].tolist(),
-            "startProbabilities": model.startprob_[order].tolist()}
-    return d, p, [names[k] for k in most], info
+    return d, p, [names[k] for k in most]
 
 
 # ===================== fit =====================

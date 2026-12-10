@@ -16,7 +16,7 @@ import org.springframework.boot.jpa.test.autoconfigure.TestEntityManager;
 import tn.esprit.marketsim.market.AssetRepository;
 
 /**
- * Creation du catalogue au demarrage, sur la vraie base MySQL : deux lancements donnent les 14 symboles
+ * Creation du catalogue au demarrage, sur la vraie base MySQL : deux lancements donnent les 42 symboles
  * sans doublon, une ligne existante n'est pas modifiee, la table des actifs n'est pas touchee.
  *
  * <p>Le test ne suppose rien du contenu de la base (le catalogue peut y etre deja, en tout ou en partie) :
@@ -44,7 +44,7 @@ class ResearchCatalogInitializerTest {
     }
 
     @Test
-    void twoStartupsGiveTheFourteenSymbolsWithoutDuplicate() {
+    void twoStartupsGiveTheFortyTwoSymbolsWithoutDuplicate() {
         long assetsBefore = assets.count();
         ResearchCatalogInitializer initializer = new ResearchCatalogInitializer(instruments);
 
@@ -55,10 +55,11 @@ class ResearchCatalogInitializerTest {
         instruments.flush();
 
         Map<String, Long> rows = rowsBySymbol();
-        for (ResearchInstrument expected : ResearchCatalog.pilot()) {
+        for (ResearchInstrument expected : ResearchCatalog.all()) {
             assertEquals(1L, rows.get(expected.getSymbol()), expected.getSymbol());
         }
         assertEquals(14, ResearchCatalog.pilot().size());
+        assertEquals(42, ResearchCatalog.all().size());
         assertEquals(afterFirst, instruments.count(), "le second demarrage ne cree rien");
         assertEquals(0, initializer.createMissing());
         assertEquals(assetsBefore, assets.count(), "la table des actifs n'est pas touchee");

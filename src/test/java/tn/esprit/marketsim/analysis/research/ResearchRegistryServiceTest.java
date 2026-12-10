@@ -33,6 +33,7 @@ import tn.esprit.marketsim.common.Hashing;
 import tn.esprit.marketsim.common.NotFoundException;
 import tn.esprit.marketsim.user.Role;
 import tn.esprit.marketsim.user.User;
+import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
@@ -132,6 +133,21 @@ class ResearchRegistryServiceTest {
         Files.write(dir.resolve("model.joblib"), joblibContent.getBytes(StandardCharsets.UTF_8));
     }
 
+    /** Fiche au format de la phase 5 (holdout.py) : type, parametres et seuil donnes directement. */
+    private void writeNewModel(String type, Object threshold) throws Exception {
+        Path dir = Files.createDirectories(exportDir.resolve("model-" + tag));
+        Map<String, Object> card = new LinkedHashMap<>();
+        card.put("name", "test-etendu-v1-lr_C1.0_v2-" + tag);
+        card.put("approach", "lr_C1.0_v2");
+        card.put("modelType", type);
+        card.put("params", Map.of("C", 1.0, "max_iter", 5000));
+        card.put("threshold", threshold);
+        card.put("dataset", Map.of("sha256", csvSha));
+        Files.writeString(dir.resolve("model_card.json"), JSON.writeValueAsString(card));
+        Files.writeString(dir.resolve("metrics.json"), "{\"datasetSha256\":\"" + csvSha + "\",\"trainRows\":2}");
+        Files.write(dir.resolve("model.joblib"), ("modele invente " + tag).getBytes(StandardCharsets.UTF_8));
+    }
+
     private ModelDetail registerModel() {
         return registry.registerModel(new RegisterModelRequest("model-" + tag + "/model_card.json"), admin);
     }
@@ -201,6 +217,51 @@ class ResearchRegistryServiceTest {
         assertEquals(0.63, m.metrics().path("auc").asDouble());
         assertEquals(LocalDateTime.of(2026, 12, 3, 20, 43, 6), m.model().trainedAt());
         assertThrows(ResearchConflictException.class, this::registerModel, "meme fichier joblib : deja enregistre");
+    }
+
+    @Test
+    void aNewCardGivesTheTypeTheParametersAndTheThreshold() throws Exception {
+        DatasetView d = registerDataset();
+        writeNewModel("LOGISTIC_REGRESSION", 0.4377);
+
+        ModelDetail m = registerModel();
+
+        assertEquals(d.id(), m.model().datasetId());
+        assertEquals(ResearchModelType.LOGISTIC_REGRESSION, m.model().modelType());
+        assertEquals(0.4377, m.model().threshold());
+        assertEquals(1.0, m.model().params().path("C").asDouble());
+        assertEquals(5000, m.model().params().path("max_iter").asInt());
+        assertEquals(null, m.model().trainedAt(), "la fiche de la phase 5 ne porte pas de date");
+        assertEquals(2, m.metrics().path("trainRows").asInt());
+    }
+
+    @Test
+    void theNewModelTypesAreKnownAndAnUnknownTypeIsRefused() throws Exception {
+        assertEquals(List.of(ResearchModelType.RANDOM_FOREST, ResearchModelType.LOGISTIC_REGRESSION,
+                ResearchModelType.HIST_GRADIENT_BOOSTING), List.of(ResearchModelType.values()));
+        registerDataset();
+        writeNewModel("HIST_GRADIENT_BOOSTING", null);
+        ModelDetail m = registerModel();
+        assertEquals(ResearchModelType.HIST_GRADIENT_BOOSTING, m.model().modelType());
+        assertEquals(null, m.model().threshold(), "seuil null : aucun seuil");
+
+        tag = tag + "b";
+        writeNewModel("XGBOOST", 0.5);
+        IllegalArgumentException e = assertThrows(IllegalArgumentException.class, this::registerModel);
+        assertTrue(e.getMessage().contains("Type de modèle inconnu"), e.getMessage());
+        writeNewModel("LOGISTIC_REGRESSION", "0,5");
+        e = assertThrows(IllegalArgumentException.class, this::registerModel);
+        assertTrue(e.getMessage().contains("threshold"), e.getMessage());
+    }
+
+    @Test
+    void anOldCardIsReadAsBefore() throws Exception {
+        writeModel(csvSha, "modele invente " + tag);
+        JsonNode card = JSON.readTree(Files.readString(exportDir.resolve("model-" + tag + "/model_card.json")));
+        ResearchRegistryService.CardModel read = ResearchRegistryService.cardModel(card);
+        assertEquals(ResearchModelType.RANDOM_FOREST, read.type());
+        assertEquals(500, read.params().path("n_estimators").asInt());
+        assertEquals(0.2951401733680518, read.threshold());
     }
 
     @Test

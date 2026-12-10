@@ -1,9 +1,10 @@
-# Module 3 — scripts hors ligne : meta-labeling, régimes de volatilité, validation glissante
+# Module 3 — scripts hors ligne : meta-labeling, régimes de volatilité, validation glissante, test final
 
-Trois scripts, lancés à la main, jamais branchés à l'application :
+Quatre scripts, lancés à la main, jamais branchés à l'application :
 - `meta_labeling.py` : modèle de meta-labeling (ci-dessous) ;
 - `regimes.py` : régimes de volatilité par un HMM (section « Régimes de volatilité ») ;
-- `walk_forward.py` : validation glissante du meta-labeling, avec ou sans régimes (section « Validation glissante »).
+- `walk_forward.py` : validation glissante du meta-labeling, avec ou sans régimes (section « Validation glissante ») ;
+- `holdout.py` : test final sur des instruments jamais vus (section « Test sur des instruments jamais vus »).
 
 ## Meta-labeling
 
@@ -148,6 +149,78 @@ validation, occupation des états des HMM. Ils ne changent ni les règles, ni le
 Un seul cœur, comme `regimes.py`. Lancer sans `-I` : le script importe `meta_labeling.py` et `regimes.py` depuis son
 dossier.
 
+## Test sur des instruments jamais vus (`holdout.py`)
+
+Phase 5 : un seul test de la configuration retenue en phase 4 (régression logistique C=1, variables v2) face à
+« stratégie seule », sur 26 instruments absents de l'apprentissage. Quatre sous-commandes, dans cet ordre :
+
+1. `tirage` : tirage reproductible des 4 actions parmi le Dow Jones au 2008-01-01 (graine écrite d'avance).
+2. `yahoo` puis `controles` : contrôles après import (liquidité, date de cotation, divisions, scissions, barres
+   suspectes), qui donnent la liste finale. Prix et volumes seulement, jamais un résultat de stratégie. Les barres
+   sont lues dans `research_bar` (lecture seule, client MySQL de XAMPP) ou dans un CSV déjà extrait (`--bars-csv`).
+3. `freeze` (le gel) : tout ce dont le test a besoin est appris AVANT que le jeu de données du test existe, puis
+   figé dans un dossier jamais écrasé :
+   - modèles à la frontière 2021, sur les 13 pilotes (trades fermés avant 2021, purge, marge de 20 séances, poids
+     d'unicité ; même code que `walk_forward.py`) : LR C=1 v2 (retenue), LR C=1 v1, « stratégie seule » (taux de
+     gain par stratégie), sa version au seuil numérique (indicative) et « tout accepter » ;
+   - seuils : modèle de la frontière 2019 appliqué aux lignes d'entraînement entrées en 2019-2020, même règle que
+     la phase 4 (rendement moyen maximal, au moins 30 % acceptés). Les deux régressions reportent leur seuil en
+     valeur sur le modèle 2021. « Stratégie seule » reporte l'ENSEMBLE des stratégies acceptées en 2019 (taux
+     supérieur ou égal au seuil, égalité comprise) : changement décidé le 2026-12-10, avant le test, parce que le
+     seuil numérique (taux d'EMA_CROSS en 2019, 0,3902439) aurait écarté EMA_CROSS au test pour un écart de 0,00002
+     (0,3902205 en 2021). La version au seuil numérique est figée aussi et affichée comme indicative ;
+   - HMM à la frontière 2021 pour les 39 instruments (13 pilotes et 26 nouveaux), chacun appris sur ses seuls prix
+     d'avant 2021 (`regimes.fit_regime_model`), et occupation de leurs états (état sous 2 % signalé) ;
+   - preuves, sinon arrêt sans rien écrire : HMM de la frontière 2019 et mesures du pli 6 de la phase 4 retrouvés
+     à l'identique ; lignes des pilotes identiques dans les prix des deux instantanés ;
+   - `--controls-origin` : `controles.json` du premier lancement ; le gel prouve, en mémoire et sans modifier aucun
+     fichier, que la liste officielle lui est identique hors date et empreinte du script, et l'écrit au manifeste ;
+   - `manifest.json` : empreinte de chaque fichier figé, des entrées et des scripts (lignes jointes par `\n`),
+     règles du test, report de « stratégie seule », limites, notes, versions et `pip freeze` ; preuves écrites :
+     aucun instrument du test dans l'apprentissage, dernière date de prix utilisée (2020-12-31).
+   Le gel ne reçoit pas le jeu de données du test, et les prix des nouveaux instruments sont coupés au 2020-12-31 à
+   la lecture (arrêt si une ligne plus récente passe).
+4. `evaluate` (le test) : vérifie le manifeste et l'empreinte de chaque fichier figé, charge les modèles, seuils et
+   HMM figés, applique les HMM (filtre avant, aucun apprentissage), puis mesure trois blocs : principal (nouveaux
+   instruments, entrées à partir de 2021), secondaire (nouveaux instruments, entrées 2009-2020), information
+   (pilotes, entrées à partir de 2021). Bootstrap par mois d'entrée (2 000 tirages, graine 42, mêmes tirages pour
+   toutes les approches d'un bloc), IC appariés retenue − stratégie seule et retenue − v1. Conclusion sur le bloc
+   principal seulement : apport si l'écart moyen est > 0 ET la borne basse de l'IC apparié à 95 % est > 0. La
+   version au seuil numérique de « stratégie seule » et les deux autres blocs sont indicatifs.
+   - `--commit <hash>` obligatoire : le message du commit doit citer l'empreinte du manifeste, et les scripts sur le
+     disque doivent être ceux du commit et du manifeste (git, lecture seule) ; le commit est écrit dans le rapport.
+   - Lancé une seule fois : sortie dans `test` à côté du dossier figé, jamais écrasée.
+   - Second lancement de contrôle : `--controle --out <autre dossier>`, comparé octet pour octet au premier.
+   - Toute autre relance, ou un script modifié depuis le gel : `--relance "raison"` (notée dans la description).
+
+### Lancement
+
+```powershell
+cd marketsim-back\ai-services\module3
+$py = "C:\Users\Acer\marketsim-research\.venv-m3\Scripts\python.exe"
+& $py holdout.py tirage
+& $py holdout.py controles --yahoo-dir C:\Users\Acer\marketsim-research\phase5-yahoo --out C:\Users\Acer\marketsim-research\test-etendu-v1\controles-final
+& $py holdout.py freeze --data-dir C:\Users\Acer\marketsim-research --controls C:\Users\Acer\marketsim-research\test-etendu-v1\controles-final\controles.json --controls-origin C:\Users\Acer\marketsim-research\test-etendu-v1\controles\controles.json --phase4 C:\Users\Acer\marketsim-research\walkforward-pilote-v1 --out C:\Users\Acer\marketsim-research\test-etendu-v1\frozen
+& $py holdout.py freeze --data-dir C:\Users\Acer\marketsim-research --controls C:\Users\Acer\marketsim-research\test-etendu-v1\controles-final\controles.json --controls-origin C:\Users\Acer\marketsim-research\test-etendu-v1\controles\controles.json --phase4 C:\Users\Acer\marketsim-research\walkforward-pilote-v1 --out C:\Users\Acer\marketsim-research\test-etendu-v1\frozen-controle
+& $py holdout.py evaluate --data-dir C:\Users\Acer\marketsim-research --frozen C:\Users\Acer\marketsim-research\test-etendu-v1\frozen --commit <hash du commit du gel>
+& $py holdout.py evaluate --data-dir C:\Users\Acer\marketsim-research --frozen C:\Users\Acer\marketsim-research\test-etendu-v1\frozen --commit <hash du commit du gel> --controle --out C:\Users\Acer\marketsim-research\test-etendu-v1\test-controle
+```
+
+Entrées de `freeze` : `research-dataset-all-pilote-v1`, `research-prices-pilote-v1`, `research-prices-etendu-v1`
+(CSV et JSON), la liste des contrôles et le dossier de sortie de `walk_forward.py`. Entrées d'`evaluate` : le
+dossier figé, `research-dataset-all-etendu-v1` (exporté seulement après le gel) et `research-prices-etendu-v1`.
+
+Sorties du gel (`frozen\`) : un dossier par approche (`model.joblib`, `model_card.json`, `metrics.json` pour les
+deux régressions ; `model_card.json` pour les trois références), `hmm\` (HMM de 2021, régimes jusqu'au 2020-12-31,
+occupation des états, HMM de 2019), `scores-2019.csv` (probabilités du modèle 2019 sur le pli 6 de la phase 4),
+`training.csv` (lignes d'entraînement et poids), `manifest.json`. La fiche de la régression retenue s'enregistre par
+`POST /api/analysis/admin/research/models` (type, paramètres et seuil lus dans la fiche).
+
+Sorties du test (`test\`) : `results.csv`, `comparisons.csv`, `predictions.csv` (un trade testé par ligne),
+`description.json`, `report.html`.
+
+Un seul cœur, comme `regimes.py`. Lancer sans `-I` : le script importe les trois autres depuis son dossier.
+
 ## Tests
 
 ```powershell
@@ -155,4 +228,10 @@ C:\Users\Acer\marketsim-research\.venv-m3\Scripts\python.exe -m pytest tests -q 
 ```
 
 Données synthétiques seulement : aucune donnée réelle dans le dépôt. Les tests de `walk_forward.py` font leurs
-lancements complets sur 3 plis et avec des modèles réduits (environ 2 min pour les 35 tests).
+lancements complets sur 3 plis et avec des modèles réduits. Ceux du gel et du test (`tests/test_holdout_freeze.py`)
+calculent leurs propres sorties de phase 4 sur un pli, puis vérifient notamment : le test ne lit que les fichiers
+figés (toute fonction d'apprentissage remplacée par une erreur) ; une empreinte modifiée l'arrête ; changer les
+lignes du test ne change ni les modèles ni les seuils ; aucun instrument du test n'entre dans l'apprentissage ; deux
+gels sont identiques ; la règle de conclusion donne la bonne phrase ; report par ensemble de « stratégie seule »
+(égalité au seuil, taux qui baisse juste sous le seuil) ; vérification du commit dans un vrai dépôt git temporaire.
+Environ 5 min pour toute la suite.

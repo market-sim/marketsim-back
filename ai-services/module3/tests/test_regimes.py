@@ -73,6 +73,32 @@ def test_les_regimes_passes_ne_dependent_pas_des_donnees_posterieures(full_run):
     assert regime_cut == regime_full[:len(d_cut)]
 
 
+# ----- apprendre, puis appliquer (separes a la phase 5, sans changer les calculs) -----
+
+def test_apprendre_puis_appliquer_redonne_exactement_regimes_for(full_run):
+    dates, close, (d_full, p_full, regime_full, info_full) = full_run
+    fitted = rg.fit_regime_model("SYN", dates, close, SEEDS)
+    d, p, regime = rg.apply_regime_model(fitted, dates, close)
+    assert d.equals(d_full) and np.array_equal(p, p_full) and regime == regime_full
+    assert fitted["bestSeed"] == info_full["bestSeed"]
+    assert fitted["bestLogLikelihood"] == info_full["bestLogLikelihood"]
+    assert [s["label"] for s in fitted["states"]] == [s["label"] for s in info_full["states"]]
+
+
+def test_un_modele_appris_puis_applique_a_une_serie_plus_longue_ne_change_pas_le_passe():
+    """HMM appris sur une serie coupee mi-2018, applique ensuite a la serie complete : passe identique, sans
+    rien reapprendre (c'est ce que fait le test de la phase 5 avec les HMM figes)."""
+    dates, close = synthetic_dates(), synthetic_close()
+    keep = dates <= pd.Timestamp("2018-06-29")
+    window = (pd.Timestamp.min, pd.Timestamp("2017-12-31"))
+    fitted = rg.fit_regime_model("SYN", dates[keep], close[keep], SEEDS, window=window)
+    d_cut, p_cut, regime_cut = rg.apply_regime_model(fitted, dates[keep], close[keep])
+    d_all, p_all, regime_all = rg.apply_regime_model(fitted, dates, close)
+    assert len(d_all) > len(d_cut)
+    assert d_all[:len(d_cut)].equals(d_cut)
+    assert np.array_equal(p_all[:len(d_cut)], p_cut) and regime_all[:len(d_cut)] == regime_cut
+
+
 # ----- reproductibilite -----
 
 def test_memes_graines_memes_regimes(full_run):
