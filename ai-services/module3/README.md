@@ -202,9 +202,15 @@ $py = "C:\Users\Acer\marketsim-research\.venv-m3\Scripts\python.exe"
 & $py holdout.py controles --yahoo-dir C:\Users\Acer\marketsim-research\phase5-yahoo --out C:\Users\Acer\marketsim-research\test-etendu-v1\controles-final
 & $py holdout.py freeze --data-dir C:\Users\Acer\marketsim-research --controls C:\Users\Acer\marketsim-research\test-etendu-v1\controles-final\controles.json --controls-origin C:\Users\Acer\marketsim-research\test-etendu-v1\controles\controles.json --phase4 C:\Users\Acer\marketsim-research\walkforward-pilote-v1 --out C:\Users\Acer\marketsim-research\test-etendu-v1\frozen
 & $py holdout.py freeze --data-dir C:\Users\Acer\marketsim-research --controls C:\Users\Acer\marketsim-research\test-etendu-v1\controles-final\controles.json --controls-origin C:\Users\Acer\marketsim-research\test-etendu-v1\controles\controles.json --phase4 C:\Users\Acer\marketsim-research\walkforward-pilote-v1 --out C:\Users\Acer\marketsim-research\test-etendu-v1\frozen-controle
-& $py holdout.py evaluate --data-dir C:\Users\Acer\marketsim-research --frozen C:\Users\Acer\marketsim-research\test-etendu-v1\frozen --commit <hash du commit du gel>
-& $py holdout.py evaluate --data-dir C:\Users\Acer\marketsim-research --frozen C:\Users\Acer\marketsim-research\test-etendu-v1\frozen --commit <hash du commit du gel> --controle --out C:\Users\Acer\marketsim-research\test-etendu-v1\test-controle
+& $py holdout.py evaluate --data-dir C:\Users\Acer\marketsim-research --frozen C:\Users\Acer\marketsim-research\test-etendu-v1\frozen --commit b0b6c0f96b914e3dc1f5381888ecbbd56f1fa53d
+& $py holdout.py evaluate --data-dir C:\Users\Acer\marketsim-research --frozen C:\Users\Acer\marketsim-research\test-etendu-v1\frozen --commit b0b6c0f96b914e3dc1f5381888ecbbd56f1fa53d --controle --out C:\Users\Acer\marketsim-research\test-etendu-v1\test-controle
+& $py holdout_diagnostics.py --test C:\Users\Acer\marketsim-research\test-etendu-v1\test --out C:\Users\Acer\marketsim-research\test-etendu-v1\diagnostics-apres-resultats
 ```
+
+Le gel est commité dans `b0b6c0f96b914e3dc1f5381888ecbbd56f1fa53d` (manifeste `7630310a…`). Le test a été lancé
+une seule fois, le 2026-12-10, sans relance ; le lancement de contrôle a donné des sorties identiques octet pour
+octet. Avant `evaluate`, le jeu complet d'etendu-v1 a été exporté (`POST /snapshots/245/dataset/export-all`) et
+enregistré par le registre (`POST /datasets`, id 47).
 
 Entrées de `freeze` : `research-dataset-all-pilote-v1`, `research-prices-pilote-v1`, `research-prices-etendu-v1`
 (CSV et JSON), la liste des contrôles et le dossier de sortie de `walk_forward.py`. Entrées d'`evaluate` : le
@@ -217,7 +223,19 @@ occupation des états, HMM de 2019), `scores-2019.csv` (probabilités du modèle
 `POST /api/analysis/admin/research/models` (type, paramètres et seuil lus dans la fiche).
 
 Sorties du test (`test\`) : `results.csv`, `comparisons.csv`, `predictions.csv` (un trade testé par ligne),
-`description.json`, `report.html`.
+`description.json`, `report.html`. Le rapport arrondit les pourcentages au dixième de point ; les valeurs exactes
+sont dans `results.csv` et `comparisons.csv`.
+
+**Résultat du test** (bloc principal : 26 instruments, 3 522 trades entrés à partir de 2021) : « Pas d'apport
+démontré du meta-labeling sur des actifs jamais vus » (retenue − stratégie seule : +0,017 pt par trade, IC apparié
+[−0,018 ; +0,050]) et « Pas d'apport démontré des régimes sur des actifs jamais vus » (retenue − v1 : −0,42 pt,
+IC [−0,75 ; −0,14]). Le seuil figé de la retenue (0,3129) fait accepter 98,5 % des signaux.
+
+`holdout_diagnostics.py` (ajouté APRÈS les résultats, affichage seulement) relit `predictions.csv` et
+`description.json` du test, vérifie l'empreinte notée dans la description, et décrit le bloc principal par classe
+d'actifs, par stratégie et par année d'entrée, ainsi que les probabilités des deux régressions face à leur seuil.
+Aucun intervalle de confiance, aucun effet sur la conclusion ; sorties (`diagnostics.csv`, `.json`, `.html`) dans un
+dossier neuf, jamais écrasé. Script séparé : les quatre scripts cités par le manifeste restent ceux du commit du gel.
 
 Un seul cœur, comme `regimes.py`. Lancer sans `-I` : le script importe les trois autres depuis son dossier.
 
@@ -234,4 +252,6 @@ figés (toute fonction d'apprentissage remplacée par une erreur) ; une empreint
 lignes du test ne change ni les modèles ni les seuils ; aucun instrument du test n'entre dans l'apprentissage ; deux
 gels sont identiques ; la règle de conclusion donne la bonne phrase ; report par ensemble de « stratégie seule »
 (égalité au seuil, taux qui baisse juste sous le seuil) ; vérification du commit dans un vrai dépôt git temporaire.
-Environ 5 min pour toute la suite.
+Ceux des diagnostics (`tests/test_holdout_diagnostics.py`) : classe de chaque instrument, groupes calculés à la main,
+sorties officielles intactes, dossier jamais écrasé, empreinte des prédictions vérifiée. Environ 5 min pour toute
+la suite.
