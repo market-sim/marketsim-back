@@ -335,6 +335,76 @@ dans le code (délais : connexion 2 s, lecture 10 s). Service arrêté ou trop l
 `POST /api/analysis/admin/research/models` avec
 `{ "modelCardFile": "test-etendu-v1/frozen/lr_C1.0_v1/model_card.json", "status": "EXPLORATORY", "statusNote": "…" }`.
 
+## Filtre IA dans le moteur de backtest (phase 7, côté back)
+
+Le service ci-dessus n'a pas changé en phase 7 : c'est le back qui l'appelle depuis le moteur de backtest. Rien dans
+le front (phase 8).
+
+**Statut : filtre exploratoire, non validé par un test propre.** Chaque réponse filtrée le dit.
+
+### Utilisation
+
+`POST /api/analysis/backtests` accepte un champ facultatif `aiFilter` (faux par défaut). Sans lui, la route et ses
+résultats sont exactement ceux d'avant. Avec `"aiFilter": true` :
+- le backtest tourne sur les **barres de recherche Tiingo** de l'actif (`research_bar`, prix ajustés), retrouvé par
+  son symbole ou son symbole lié dans l'application, jamais par un id ; la réponse le dit (« barres de recherche
+  Tiingo, en direct (dernière barre le …) ») et précise que les métriques sans filtre peuvent différer du backtest
+  habituel sur Yahoo ;
+- un actif sans barres de recherche (TSLA, par exemple) tourne sur les données habituelles (Yahoo, clôtures
+  seulement) : toutes les entrées passent, avec l'avertissement « filtre sans effet » ;
+- à chaque entrée que le moteur sans filtre ouvrirait, les 24 variables `m3-features-v1` sont calculées à la clôture
+  du jour du signal (même fonction que l'export du jeu de données, seules les séances 0 à J), puis envoyées à
+  `/predict` et `/explain` par lots de 1 000 au plus ;
+- `IGNORER` : aucune position. Les sorties, les frais, le stop-loss et le take-profit ne changent pas ;
+- **service arrêté ou trop lent : 503 avec le message habituel, rien n'est enregistré.** Jamais de repli sur un
+  backtest sans filtre.
+
+Route ADMIN sur un instantané (mêmes réglages que l'étiquetage, rien d'enregistré) :
+`POST /api/analysis/admin/research/ai/snapshots/{id}/backtest` (`{ symbol, type, params?, from?, to? }`).
+
+### Règle du filtre (validée le 2026-12-10)
+
+Le filtre accepte ou refuse les trades du backtest sans filtre. Il n'examine que leurs entrées (même définition que
+les trades du jeu de données). Une entrée ignorée n'ouvre rien, et rien n'est réexaminé avant la sortie du trade
+qu'elle aurait donné : ni la suite du même signal, ni un nouveau signal. Le moteur n'entre donc jamais au milieu de
+la même tendance. Une sortie par stop-loss ou take-profit suivie d'un rachat donne une nouvelle entrée, examinée.
+Avec une date de coupure, la règle s'applique à chacun des trois calculs (période entière, entraînement, test).
+
+Les croisements (SMA, EMA, MACD) donnent `BUY` le seul jour du croisement, mais RSI et Bollinger sont des états
+(`BUY` tant que le RSI est sous 30 ou la clôture sous la bande basse). C'est pourquoi le filtre suit les entrées du
+moteur sans filtre plutôt que les jours `BUY`.
+
+### Ce que contient la réponse (`aiFilter`, absent sans le filtre)
+
+- métriques filtrées (à la place habituelle), et métriques du même backtest sans filtre, sur les mêmes données
+  (`unfiltered`, et `unfilteredTrain` / `unfilteredTest` avec une coupure) ;
+- pour chaque entrée examinée : dates de signal, d'entrée et de sortie, probabilité, décision (`ACCEPTER`,
+  `IGNORER`, `HORS_DOMAINE`), résultat du trade ; pour une entrée ignorée, ce qu'elle aurait donné (`PERTE_EVITEE`
+  ou `GAIN_MANQUE`) ;
+- les 3 plus fortes contributions de `/explain` (en valeur absolue). Les indicatrices sont regroupées par famille
+  (« stratégie MACD », « catégorie STOCK ») ;
+- bloc `model` : nom, empreintes de la fiche et du joblib, seuil, statut et note du registre ;
+- avertissements :
+  - réglages différents de ceux de l'entraînement (stop-loss, take-profit, paramètres de la stratégie, frais,
+    glissement) : « le filtre est appliqué hors de ses conditions d'apprentissage ». Les réglages de l'entraînement
+    sont lus dans le code (`ResearchBacktestService.RESEARCH_SETTINGS`, `StrategyRules.normalize`) ;
+  - entrées dont le trade appartient à l'apprentissage du modèle (instrument de la liste `training.instruments` de
+    la fiche, trade fermé avant `frontier`) : résultat optimiste ;
+  - entrées hors du domaine, passées sans filtre : BUY_AND_HOLD, crypto, variable obligatoire non calculable
+    (historique trop court, barre plate).
+
+L'historique enregistre `aiFilter`, l'empreinte de la fiche et le seuil. Les anciens backtests restent lisibles.
+
+### Preuves (2026-12-10)
+
+- Parité avec le test de la phase 5 (`POST /api/analysis/admin/research/ai/backtest-parity`, service réel,
+  instantané etendu-v1, XLK, EWJ, IEF, MCD) :
+  - trades sans filtre = lignes du jeu `meta-labeling-all-etendu-v1` (retrouvé par son empreinte), 2 344 / 2 344 ;
+  - 535 entrées examinées depuis le 2021-01-01 = les 535 trades du bloc principal ;
+  - décisions identiques à la colonne v1 de `predictions.csv` ; écart maximal de probabilité 2,2e-16 ;
+  - variables identiques au bit près ; appels groupés = appels un par un.
+- Le même contrôle tourne en JUnit sans service (`AiBacktestParityRealDataTest`, ignoré si les données manquent).
+
 ## Tests
 
 ```powershell

@@ -87,6 +87,19 @@ public class Backtest {
     @Column(length = 64)
     private String periodHash;
 
+    /**
+     * Filtre IA exploratoire (phase 7) : vrai si le backtest a ete filtre. Null pour les backtests enregistres avant
+     * la phase 7 (lus comme non filtres).
+     */
+    private Boolean aiFilter;
+
+    /** Empreinte SHA-256 de la fiche du modele du filtre IA (null sans filtre). */
+    @Column(length = 64)
+    private String aiModelCardSha256;
+
+    /** Seuil de decision du modele du filtre IA (null sans filtre). */
+    private Double aiThreshold;
+
     /** JSON : parametres de la strategie et reglages du backtest (BacktestDtos.StoredSettings). */
     @Column(columnDefinition = "TEXT")
     private String settingsJson;

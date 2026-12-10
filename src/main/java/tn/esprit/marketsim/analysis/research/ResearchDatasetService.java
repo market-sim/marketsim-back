@@ -148,16 +148,39 @@ public class ResearchDatasetService {
      * valent 0 ou 1.
      */
     public static Map<String, Double> modelFeatures(Row r) {
+        return modelFeatures(r.features(), r.category(), r.strategy());
+    }
+
+    /**
+     * Variables numeriques au jour du signal (indice {@code signal} de la serie), dans l'ordre de
+     * {@link ResearchFeatures#NUMERIC}, lues dans le calcul de {@link ResearchFeatures#compute} fait sur toute la serie :
+     * la valeur au jour J n'utilise que les seances 0 a J. Meme fonction pour l'export du jeu de donnees et pour le
+     * filtre IA du backtest (phase 7).
+     */
+    public static double[] numericFeaturesAt(Map<String, double[]> features, int signal) {
+        double[] values = new double[ResearchFeatures.NUMERIC.size()];
+        for (int k = 0; k < values.length; k++) {
+            values[k] = features.get(ResearchFeatures.NUMERIC.get(k).name())[signal];
+        }
+        return values;
+    }
+
+    /**
+     * Variables du modele, dans l'ordre de {@link #featureColumns()}, a partir des variables numeriques d'un jour, de
+     * la categorie de l'instrument et de la strategie : NaN devient null, les indicatrices valent 0 ou 1.
+     */
+    public static Map<String, Double> modelFeatures(double[] numeric, ResearchCategory category,
+                                                    StrategyType strategy) {
         Map<String, Double> values = new LinkedHashMap<>();
         for (int k = 0; k < ResearchFeatures.NUMERIC.size(); k++) {
-            double v = r.features()[k];
+            double v = numeric[k];
             values.put(ResearchFeatures.NUMERIC.get(k).name(), Double.isNaN(v) ? null : v);
         }
         for (ResearchCategory c : ResearchCategory.values()) {
-            values.put("cat_" + c.name().toLowerCase(Locale.ROOT), c == r.category() ? 1.0 : 0.0);
+            values.put("cat_" + c.name().toLowerCase(Locale.ROOT), c == category ? 1.0 : 0.0);
         }
         for (StrategyType s : StrategyType.values()) {
-            values.put("strat_" + s.name().toLowerCase(Locale.ROOT), s == r.strategy() ? 1.0 : 0.0);
+            values.put("strat_" + s.name().toLowerCase(Locale.ROOT), s == strategy ? 1.0 : 0.0);
         }
         return values;
     }
@@ -233,11 +256,7 @@ public class ResearchDatasetService {
             SnapshotSeries s = prepared.series().get(t.symbol());
             int entry = Arrays.binarySearch(s.dates(), t.entryDate());
             int signal = entry - 1;                                      // cloture J, veille de l'execution
-            Map<String, double[]> f = features.get(t.symbol());
-            double[] values = new double[ResearchFeatures.NUMERIC.size()];
-            for (int k = 0; k < values.length; k++) {
-                values[k] = f.get(ResearchFeatures.NUMERIC.get(k).name())[signal];
-            }
+            double[] values = numericFeaturesAt(features.get(t.symbol()), signal);
             rows.add(new Row(t.symbol() + ":" + t.strategy().name() + ":" + t.entryDate(), t.symbol(),
                     categories.get(t.symbol()), t.strategy(), s.dates()[signal], t.entryDate(), t.exitDate(),
                     e.assignment(), e.exclusion(), weights.get(e), values, t.winner() ? 1 : 0, t.returnRate(),

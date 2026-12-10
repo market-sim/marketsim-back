@@ -14,7 +14,7 @@ public interface BacktestRepository extends JpaRepository<Backtest, Long> {
             select new tn.esprit.marketsim.analysis.backtest.BacktestSummary(
                 b.id, b.strategy.id, b.strategyName, b.strategyType, b.symbol, b.fromDate, b.toDate, b.splitDate,
                 b.createdAt, b.totalReturn, b.annualizedReturn, b.sharpe, b.maxDrawdown, b.trades, b.winRate,
-                b.buyHoldReturn, b.excessReturn)
+                b.buyHoldReturn, b.excessReturn, b.aiFilter)
             from Backtest b
             where b.owner.id = :ownerId
             order by b.createdAt desc, b.id desc

@@ -4,6 +4,7 @@ import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
 
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -66,6 +67,17 @@ public class BacktestService {
     /** parametres par defaut des simulations (modifiables par l'administrateur) */
     private final SimulationDefaultsService defaults;
 
+    /**
+     * Filtre IA (phase 7), implemente dans analysis.research.ai. Hors du constructeur (injection facultative) : le
+     * service se construit toujours avec ses cinq dependances, et sans filtre rien ne change.
+     */
+    private AiBacktestFilter aiFilter;
+
+    @Autowired(required = false)
+    public void setAiFilter(AiBacktestFilter aiFilter) {
+        this.aiFilter = aiFilter;
+    }
+
     // ===================== Lancer =====================
 
     @Transactional
@@ -83,10 +95,22 @@ public class BacktestService {
         }
         StrategyParams params = StrategyRules.normalize(strategy.getType(), strategy.getParams());
         BacktestSettings settings = settings(req, defaults.current());    // valide avant de telecharger
-        PriceSeries series = prices(req.symbol());                        // 404 si l'actif est inconnu
-
-        BacktestResult result = simulate(series, strategy.getType(), params, settings,
-                req.from(), req.to(), req.splitDate());
+        boolean filtered = Boolean.TRUE.equals(req.aiFilter());
+        PriceSeries series;
+        BacktestResult result;
+        if (filtered) {
+            // filtre IA (phase 7) : barres de recherche si l'actif en a ; service arrete = 503, jamais de repli
+            if (aiFilter == null) {
+                throw new IllegalArgumentException("aiFilter : le filtre IA n'est pas disponible sur ce serveur");
+            }
+            AiBacktestFilter.Filtered f = aiFilter.backtest(req.symbol(), strategy.getType(), params, settings,
+                    req.from(), req.to(), req.splitDate(), () -> prices(req.symbol()));
+            series = f.series();
+            result = f.result();
+        } else {
+            series = prices(req.symbol());                                // 404 si l'actif est inconnu
+            result = simulate(series, strategy.getType(), params, settings, req.from(), req.to(), req.splitDate());
+        }
         Metrics m = result.metrics();
         LocalDate[] dates = result.curves().dates();
 
@@ -112,6 +136,11 @@ public class BacktestService {
         b.setPeriodHash(Prices.periodHash(series, dates[0], dates[dates.length - 1]));
         b.setSettingsJson(json.writeValueAsString(new StoredSettings(params, settings)));
         b.setResultJson(json.writeValueAsString(result));
+        b.setAiFilter(filtered);
+        if (filtered && result.aiFilter() != null && result.aiFilter().model() != null) {
+            b.setAiModelCardSha256(result.aiFilter().model().modelCardSha256());
+            b.setAiThreshold(result.aiFilter().model().threshold());
+        }
         repository.save(b);
 
         updateStrategySummary(strategy, b);
@@ -203,8 +232,20 @@ public class BacktestService {
     @Transactional(readOnly = true)
     public DataCheckResult dataCheck(Long id, User user) {
         Backtest b = mine(id, user);
-        PriceSeries current = currentPrices(b.getSymbol(), b.getPeriodHash());
+        PriceSeries current = AiBacktestFilter.RESEARCH_SOURCE.equals(b.getDataSource())
+                ? currentResearchPrices(b.getSymbol(), b.getPeriodHash())       // backtest filtre (phase 7)
+                : currentPrices(b.getSymbol(), b.getPeriodHash());
         return DataCheck.check(b.getPeriodHash(), b.getFromDate(), b.getToDate(), current);
+    }
+
+    /** Barres de recherche actuelles d'un backtest filtre enregistre ; null si elles ne peuvent pas etre lues. */
+    private PriceSeries currentResearchPrices(String symbol, String savedPeriodHash) {
+        if (savedPeriodHash == null || aiFilter == null) return null;
+        try {
+            return aiFilter.researchPrices(symbol);
+        } catch (RuntimeException e) {
+            return null;
+        }
     }
 
     /** Cours actuels pour une verification ; null s'ils ne peuvent pas etre charges (ou si rien n'est a verifier). */
@@ -226,6 +267,26 @@ public class BacktestService {
      */
     public static BacktestResult simulate(PriceSeries series, StrategyType type, StrategyParams params,
                                    BacktestSettings settings, LocalDate from, LocalDate to, LocalDate split) {
+        return simulateWithFilter(series, type, params, settings, from, to, split, null).result();
+    }
+
+    /**
+     * Simulation et entrees examinees de la periode entiere.
+     *
+     * @param examined entrees examinees par le filtre sur la periode entiere (vide sans filtre), indices dans toute la
+     *                 serie : {@code series.dates()[signalIndex]} est le jour du signal
+     */
+    public record Simulation(BacktestResult result, List<BacktestEngine.Examined> examined) {
+    }
+
+    /**
+     * Meme simulation avec un filtre d'entree (phase 7) ; {@code filter} null = {@link #simulate}, resultat identique.
+     * Avec une date de coupure, le filtre est consulte dans chacun des trois passages du moteur (periode entiere,
+     * entrainement, test), chaque fois aux entrees du moteur sans filtre de ce passage.
+     */
+    public static Simulation simulateWithFilter(PriceSeries series, StrategyType type, StrategyParams params,
+                                                BacktestSettings settings, LocalDate from, LocalDate to,
+                                                LocalDate split, BacktestEngine.EntryFilter filter) {
         if (from != null && to != null && !from.isBefore(to)) {
             throw new IllegalArgumentException("La date de début doit précéder la date de fin");
         }
@@ -242,7 +303,7 @@ public class BacktestService {
         int perYear = PerformanceMetrics.periodsPerYear(dates);
         double riskFree = settings.riskFreeRate();
 
-        Run run = runOn(series, type, params, settings, lo, hi, "Période");
+        Run run = runOn(series, type, params, settings, lo, hi, "Période", filter);
         Segment train = null;
         Segment test = null;
         if (split != null) {
@@ -252,20 +313,21 @@ public class BacktestService {
             }
             int k = lo;                                  // premiere seance de la periode de test
             while (dates[k].isBefore(split)) k++;
-            train = segment(runOn(series, type, params, settings, lo, k - 1, "Période d'entraînement"), perYear, riskFree);
-            test = segment(runOn(series, type, params, settings, k, hi, "Période de test"), perYear, riskFree);
+            train = segment(runOn(series, type, params, settings, lo, k - 1, "Période d'entraînement", filter),
+                    perYear, riskFree);
+            test = segment(runOn(series, type, params, settings, k, hi, "Période de test", filter), perYear, riskFree);
         }
 
         Curves curves = new Curves(run.dates(), Rounding.round(run.equity(), 2), Rounding.round(run.buyHold(), 2),
                 Rounding.round(PerformanceMetrics.drawdownCurve(run.equity()), 6));
         List<Trade> trades = run.trades().stream().map(Trade::rounded).toList();
-        return new BacktestResult(PerformanceMetrics.compute(run, perYear, riskFree).rounded(), train, test, curves,
-                trades, perYear);
+        return new Simulation(new BacktestResult(PerformanceMetrics.compute(run, perYear, riskFree).rounded(), train,
+                test, curves, trades, perYear), run.examined());
     }
 
     /** Verifie que la fenetre [lo, hi] est exploitable, calcule les signaux et lance le moteur. */
     private static Run runOn(PriceSeries series, StrategyType type, StrategyParams params, BacktestSettings settings,
-                             int lo, int hi, String label) {
+                             int lo, int hi, String label, BacktestEngine.EntryFilter filter) {
         LocalDate[] dates = series.dates();
         int bars = hi - lo + 1;
         if (bars < MIN_BARS) {
@@ -282,7 +344,7 @@ public class BacktestService {
                     + " exploitable(s), il en faut au moins " + MIN_BARS);
         }
         Signal[] signals = Signals.compute(type, params, series.closes(), lo);
-        return BacktestEngine.run(dates, series.closes(), signals, lo, hi, settings);
+        return BacktestEngine.run(dates, series.closes(), signals, lo, hi, settings, filter);
     }
 
     private static Segment segment(Run run, int periodsPerYear, double riskFreeRate) {
@@ -424,6 +486,6 @@ public class BacktestService {
         return new BacktestDetail(b.getId(), b.getStrategy().getId(), b.getStrategyName(), b.getStrategyType(),
                 params, b.getSymbol(), b.getFromDate(), b.getToDate(), b.getSplitDate(), b.getCreatedAt(),
                 b.getDataSource(), b.getDataHash(), settings, r.metrics(), r.train(), r.test(), r.curves(), r.trades(),
-                r.periodsPerYear());
+                r.periodsPerYear(), r.aiFilter());
     }
 }

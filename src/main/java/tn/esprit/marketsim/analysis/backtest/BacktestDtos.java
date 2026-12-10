@@ -30,18 +30,27 @@ public final class BacktestDtos {
      * @param positionFraction part du capital engagee par position, defaut 1
      * @param splitDate        date de coupure entrainement / test (defaut : aucune)
      * @param riskFreeRate     taux sans risque annuel pour Sharpe et Sortino, ex. 0.02 pour 2 % (defaut : 0)
+     * @param aiFilter         filtre IA exploratoire (phase 7) ; faux ou absent par defaut : backtest habituel
      */
     public record BacktestRequest(Long strategyId, String symbol, LocalDate from, LocalDate to,
                                   Double initialCapital, Double feeRate, Double slippage, Double stopLoss,
                                   Double takeProfit, Double positionFraction, LocalDate splitDate,
-                                  Double riskFreeRate) {
+                                  Double riskFreeRate, Boolean aiFilter) {
 
         /** Demande sans taux sans risque (valeur par defaut). */
         public BacktestRequest(Long strategyId, String symbol, LocalDate from, LocalDate to, Double initialCapital,
                                Double feeRate, Double slippage, Double stopLoss, Double takeProfit,
                                Double positionFraction, LocalDate splitDate) {
             this(strategyId, symbol, from, to, initialCapital, feeRate, slippage, stopLoss, takeProfit,
-                    positionFraction, splitDate, null);
+                    positionFraction, splitDate, null, null);
+        }
+
+        /** Demande sans filtre IA (comme avant la phase 7). */
+        public BacktestRequest(Long strategyId, String symbol, LocalDate from, LocalDate to, Double initialCapital,
+                               Double feeRate, Double slippage, Double stopLoss, Double takeProfit,
+                               Double positionFraction, LocalDate splitDate, Double riskFreeRate) {
+            this(strategyId, symbol, from, to, initialCapital, feeRate, slippage, stopLoss, takeProfit,
+                    positionFraction, splitDate, riskFreeRate, null);
         }
     }
 
@@ -100,9 +109,18 @@ public final class BacktestDtos {
      * Resultat complet d'un backtest (enregistre en JSON dans {@link Backtest}).
      *
      * @param periodsPerYear seances par an utilisees pour annualiser (absent des anciens backtests : 252)
+     * @param aiFilter       bloc du filtre IA (phase 7) ; absent du JSON (pas meme null) d'un backtest sans filtre et
+     *                       des backtests enregistres avant la phase 7
      */
     public record BacktestResult(Metrics metrics, Segment train, Segment test, Curves curves, List<Trade> trades,
-                                 Integer periodsPerYear) {
+                                 Integer periodsPerYear,
+                                 @JsonInclude(JsonInclude.Include.NON_NULL) AiFilterReport aiFilter) {
+
+        /** Resultat sans filtre IA (comme avant la phase 7). */
+        public BacktestResult(Metrics metrics, Segment train, Segment test, Curves curves, List<Trade> trades,
+                              Integer periodsPerYear) {
+            this(metrics, train, test, curves, trades, periodsPerYear, null);
+        }
     }
 
     /** Resultat de la verification des cours d'un enregistrement (voir {@link DataCheck}). */
@@ -121,12 +139,15 @@ public final class BacktestDtos {
      * @param dataSource origine de l'historique (YAHOO ou CSV)
      * @param dataHash   empreinte SHA-256 de l'historique utilise (reproductibilite)
      * @param periodsPerYear seances par an utilisees pour annualiser (absent des anciens backtests : 252)
+     * @param aiFilter   bloc du filtre IA (phase 7), absent d'un backtest sans filtre : metriques sans filtre sur les
+     *                   memes donnees, signaux examines, modele, source des donnees, avertissements
      */
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public record BacktestDetail(Long id, Long strategyId, String strategyName, StrategyType strategyType,
                                  StrategyParams params, String symbol, LocalDate from, LocalDate to,
                                  LocalDate splitDate, LocalDateTime createdAt, String dataSource, String dataHash,
                                  BacktestSettings settings, Metrics metrics, Segment train, Segment test,
-                                 Curves curves, List<Trade> trades, Integer periodsPerYear) {
+                                 Curves curves, List<Trade> trades, Integer periodsPerYear,
+                                 AiFilterReport aiFilter) {
     }
 }
