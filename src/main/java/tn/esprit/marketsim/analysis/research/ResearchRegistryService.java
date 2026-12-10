@@ -6,11 +6,13 @@ import java.time.format.DateTimeParseException;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import tn.esprit.marketsim.common.Hashing;
 import tn.esprit.marketsim.common.NotFoundException;
 import tn.esprit.marketsim.user.User;
 import tools.jackson.core.JacksonException;
@@ -39,6 +41,7 @@ public class ResearchRegistryService {
     static final String METRICS_FILE = "metrics.json";
     static final String JOBLIB_FILE = "model.joblib";
     static final String MAIN_MODEL = "Random Forest";
+    static final int MAX_STATUS_NOTE = 1000;
 
     private final ResearchDatasetRepository datasets;
     private final ResearchModelRepository models;
@@ -60,7 +63,15 @@ public class ResearchRegistryService {
     public record RegisterDatasetRequest(String descriptionFile) {
     }
 
-    public record RegisterModelRequest(String modelCardFile) {
+    /**
+     * @param status     statut du modele (facultatif, vide = non renseigne), ex. EXPLORATORY
+     * @param statusNote precision sur le statut, 1 000 caracteres au plus (facultative ; refusee sans statut)
+     */
+    public record RegisterModelRequest(String modelCardFile, ResearchModelStatus status, String statusNote) {
+
+        public RegisterModelRequest(String modelCardFile) {
+            this(modelCardFile, null, null);
+        }
     }
 
     public record DatasetView(Long id, String name, Long snapshotId, String snapshotName, String featureVersion,
@@ -69,10 +80,16 @@ public class ResearchRegistryService {
                               LocalDateTime registeredAt, String registeredByEmail) {
     }
 
+    /**
+     * {@code modelCardSha256} : empreinte SHA-256 de la fiche enregistree (octets du fichier lu), qui identifie le
+     * modele d'une machine a l'autre (les id dependent de la base). {@code status}, {@code statusLabel},
+     * {@code statusNote} : vides si non renseignes.
+     */
     public record ModelView(Long id, String name, Long datasetId, String datasetName, String datasetSha256,
                             ResearchModelType modelType, JsonNode params, Double threshold, String joblibFile,
-                            String joblibSha256, LocalDateTime trainedAt, LocalDateTime registeredAt,
-                            String registeredByEmail) {
+                            String joblibSha256, String modelCardSha256, ResearchModelStatus status,
+                            String statusLabel, String statusNote, LocalDateTime trainedAt,
+                            LocalDateTime registeredAt, String registeredByEmail) {
     }
 
     /** Modele avec ses metriques et sa fiche completes. */
@@ -195,6 +212,7 @@ public class ResearchRegistryService {
             throw new ResearchConflictException("Ce modèle (fichier " + relative(joblibPath) + ") est déjà enregistré.");
         }
         CardModel read = cardModel(card);
+        String note = statusNote(request);
 
         ResearchModel model = new ResearchModel();
         model.setDataset(dataset);
@@ -207,10 +225,28 @@ public class ResearchRegistryService {
         model.setJoblibFile(relative(joblibPath));
         model.setJoblibSha256(joblibSha);
         model.setTrainedAt(dateTime(card.path("createdAt")));
+        model.setStatus(request.status());
+        model.setStatusNote(note);
         model.setRegisteredAt(now());
         model.setRegisteredById(admin == null ? null : admin.getId());
         model.setRegisteredByEmail(admin == null || admin.getEmail() == null ? "inconnu" : admin.getEmail());
         return detail(models.save(model));
+    }
+
+    /** Note de statut nettoyee (vide = null) ; refusee si trop longue ou sans statut. */
+    static String statusNote(RegisterModelRequest request) {
+        String note = request.statusNote() == null ? null : request.statusNote().strip();
+        if (note == null || note.isEmpty()) {
+            return null;
+        }
+        if (request.status() == null) {
+            throw new IllegalArgumentException("Une note de statut est donnée sans statut : indiquez aussi « status ».");
+        }
+        if (note.length() > MAX_STATUS_NOTE) {
+            throw new IllegalArgumentException("Note de statut trop longue : " + note.length() + " caractères, "
+                    + MAX_STATUS_NOTE + " au plus.");
+        }
+        return note;
     }
 
     /** Type, parametres et seuil d'un modele, tels que lus dans sa fiche. */
@@ -253,6 +289,24 @@ public class ResearchRegistryService {
     @Transactional(readOnly = true)
     public List<ModelView> models() {
         return models.findAllByOrderByRegisteredAtDescIdDesc().stream().map(this::view).toList();
+    }
+
+    /**
+     * Modele dont la fiche enregistree a cette empreinte (SHA-256 des octets de {@code model_card.json}) : c'est ainsi
+     * que le service IA de la phase 6 est retrouve dans le registre, sans id ecrit en dur.
+     */
+    @Transactional(readOnly = true)
+    public Optional<ModelView> modelByCardSha256(String sha256) {
+        if (sha256 == null || sha256.isBlank()) {
+            return Optional.empty();
+        }
+        return models.findAllByOrderByRegisteredAtDescIdDesc().stream()
+                .filter(m -> cardSha256(m).equals(sha256)).findFirst().map(this::view);
+    }
+
+    /** Empreinte de la fiche telle qu'enregistree (texte lu tel quel dans le fichier, encode en UTF-8). */
+    static String cardSha256(ResearchModel m) {
+        return Hashing.sha256Hex(m.getModelCardJson());
     }
 
     @Transactional(readOnly = true)
@@ -329,7 +383,9 @@ public class ResearchRegistryService {
     private ModelView view(ResearchModel m) {
         return new ModelView(m.getId(), m.getName(), m.getDataset().getId(), m.getDataset().getName(),
                 m.getDataset().getSha256(), m.getModelType(), json.readTree(m.getParamsJson()), m.getThreshold(),
-                m.getJoblibFile(), m.getJoblibSha256(), m.getTrainedAt(), m.getRegisteredAt(), m.getRegisteredByEmail());
+                m.getJoblibFile(), m.getJoblibSha256(), cardSha256(m), m.getStatus(),
+                m.getStatus() == null ? null : m.getStatus().label(), m.getStatusNote(), m.getTrainedAt(),
+                m.getRegisteredAt(), m.getRegisteredByEmail());
     }
 
     private ModelDetail detail(ResearchModel m) {

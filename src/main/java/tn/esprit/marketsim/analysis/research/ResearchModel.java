@@ -74,6 +74,18 @@ public class ResearchModel {
     /** Date d'entrainement (createdAt de la fiche). */
     private LocalDateTime trainedAt;
 
+    /**
+     * Statut du modele (phase 6), donne a l'enregistrement ; vide = non renseigne (modeles enregistres avant). La fiche
+     * figee n'est jamais modifiee : le statut vit dans le registre.
+     */
+    @Enumerated(EnumType.STRING)
+    @Column(columnDefinition = "VARCHAR(32)")
+    private ResearchModelStatus status;
+
+    /** Precision sur le statut (reference au test qui le justifie), 1 000 caracteres au plus ; vide par defaut. */
+    @Column(length = 1000)
+    private String statusNote;
+
     @Column(nullable = false)
     private LocalDateTime registeredAt;
 

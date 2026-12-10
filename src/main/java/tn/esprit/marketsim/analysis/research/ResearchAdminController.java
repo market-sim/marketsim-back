@@ -54,7 +54,7 @@ import tn.esprit.marketsim.user.User;
  *   POST   /api/analysis/admin/research/snapshots/{id}/yahoo-comparison    memes backtests sur Tiingo et sur Yahoo ({ symbol, type? })
  *   POST   /api/analysis/admin/research/datasets                   enregistre un jeu exporte ({ descriptionFile })
  *   GET    /api/analysis/admin/research/datasets                   jeux de donnees enregistres
- *   POST   /api/analysis/admin/research/models                     enregistre un modele depuis sa fiche ({ modelCardFile })
+ *   POST   /api/analysis/admin/research/models                     enregistre un modele depuis sa fiche ({ modelCardFile, status?, statusNote? })
  *   GET    /api/analysis/admin/research/models                     modeles enregistres
  *   GET    /api/analysis/admin/research/models/{id}                modele avec ses metriques et sa fiche
  *   POST   /api/analysis/admin/research/snapshots/{id}/prices/export       prix ajustes de l'instantane (CSV + JSON hors du depot)

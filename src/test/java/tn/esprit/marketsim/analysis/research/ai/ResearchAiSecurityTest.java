@@ -1,0 +1,120 @@
+package tn.esprit.marketsim.analysis.research.ai;
+
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import java.util.List;
+import java.util.stream.Stream;
+
+import org.hamcrest.Matchers;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.http.MediaType;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
+import org.springframework.test.web.servlet.request.RequestPostProcessor;
+
+import tn.esprit.marketsim.user.Role;
+import tn.esprit.marketsim.user.User;
+
+/**
+ * Routes du service IA (phase 6) a travers la vraie chaine de securite du projet : 403 pour un utilisateur ordinaire,
+ * 401 sans jeton, l'ADMIN passe. Le service est simule : aucun appel au service Python. Service arrete : 503 avec le
+ * message en francais, sans trace ; signaux refuses : 422.
+ *
+ * <p>Comme {@code MarketsimBackendApplicationTests}, ce test charge tout le contexte : MySQL doit etre demarre.
+ */
+@SpringBootTest
+@AutoConfigureMockMvc
+class ResearchAiSecurityTest {
+
+    private static final String BASE = "/api/analysis/admin/research/ai";
+
+    @Autowired
+    private MockMvc mvc;
+
+    @MockitoBean
+    private IaService ia;
+
+    static Stream<MockHttpServletRequestBuilder> routes() {
+        return Stream.of(get(BASE + "/status"), get(BASE + "/model"),
+                post(BASE + "/parity-check").contentType(MediaType.APPLICATION_JSON).content("{\"rows\":5}"));
+    }
+
+    @ParameterizedTest
+    @MethodSource("routes")
+    void anOrdinaryUserGets403(MockHttpServletRequestBuilder request) throws Exception {
+        mvc.perform(request.with(as(Role.USER))).andExpect(status().isForbidden());
+        verifyNoInteractions(ia);
+    }
+
+    @ParameterizedTest
+    @MethodSource("routes")
+    void withoutTokenTheAnswerIs401(MockHttpServletRequestBuilder request) throws Exception {
+        mvc.perform(request).andExpect(status().isUnauthorized());
+        verifyNoInteractions(ia);
+    }
+
+    @Test
+    void anAdminReachesTheThreeRoutes() throws Exception {
+        when(ia.status()).thenReturn(new IaService.StatusView(false, false, "http://127.0.0.1:8093/",
+                IaServiceClient.STOPPED, null, null, null));
+        mvc.perform(get(BASE + "/status").with(as(Role.ADMIN))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.reachable").value(false))
+                .andExpect(jsonPath("$.message").value(IaServiceClient.STOPPED));
+
+        mvc.perform(get(BASE + "/model").with(as(Role.ADMIN))).andExpect(status().isOk());
+        verify(ia).model();
+
+        mvc.perform(post(BASE + "/parity-check").contentType(MediaType.APPLICATION_JSON).content("{\"rows\":5}")
+                .with(as(Role.ADMIN))).andExpect(status().isOk());
+        verify(ia).parityCheck(new IaService.ParityRequest(5, null, null));
+
+        mvc.perform(post(BASE + "/parity-check").with(as(Role.ADMIN))).andExpect(status().isOk());
+        verify(ia).parityCheck(null);
+    }
+
+    @Test
+    void aStoppedServiceGives503WithTheFrenchMessageAndNoTrace() throws Exception {
+        when(ia.model()).thenThrow(new IaServiceUnavailableException(IaServiceClient.STOPPED
+                + " (aucune réponse à http://127.0.0.1:8093/)."));
+        mvc.perform(get(BASE + "/model").with(as(Role.ADMIN)))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.status").value(503))
+                .andExpect(jsonPath("$.message").value(Matchers.startsWith(
+                        "Service IA arrêté : lancez ai-services/module3/start-ia.bat")))
+                .andExpect(jsonPath("$.trace").doesNotExist());
+    }
+
+    @Test
+    void signalsRefusedByTheServiceGive422() throws Exception {
+        when(ia.parityCheck(new IaService.ParityRequest(null, true, null))).thenThrow(new IaServiceRejectedException(
+                "Le service IA a refusé les signaux : cat_crypto : hors du domaine du modèle"));
+        mvc.perform(post(BASE + "/parity-check").contentType(MediaType.APPLICATION_JSON).content("{\"all\":true}")
+                .with(as(Role.ADMIN)))
+                .andExpect(status().isUnprocessableContent())
+                .andExpect(jsonPath("$.message").value(Matchers.containsString("hors du domaine du modèle")));
+    }
+
+    private static RequestPostProcessor as(Role role) {
+        User user = new User();
+        user.setId(role == Role.ADMIN ? 1L : 2L);
+        user.setEmail(role == Role.ADMIN ? "admin@test.local" : "user@test.local");
+        user.setRole(role);
+        return authentication(new UsernamePasswordAuthenticationToken(user, null,
+                List.of(new SimpleGrantedAuthority("ROLE_" + role.name()))));
+    }
+}

@@ -1,10 +1,13 @@
-# Module 3 — scripts hors ligne : meta-labeling, régimes de volatilité, validation glissante, test final
+# Module 3 — scripts hors ligne et service IA : meta-labeling, régimes de volatilité, validation glissante, test final
 
 Quatre scripts, lancés à la main, jamais branchés à l'application :
 - `meta_labeling.py` : modèle de meta-labeling (ci-dessous) ;
 - `regimes.py` : régimes de volatilité par un HMM (section « Régimes de volatilité ») ;
 - `walk_forward.py` : validation glissante du meta-labeling, avec ou sans régimes (section « Validation glissante ») ;
 - `holdout.py` : test final sur des instruments jamais vus (section « Test sur des instruments jamais vus »).
+
+Et un service (phase 6) : `ia_service.py`, lancé par `start-ia.bat`, qui sert le modèle v1 figé en phase 5,
+**exploratoire**, aux routes d'administration du back (section « Service IA »). Il n'est appelé par aucun écran.
 
 ## Meta-labeling
 
@@ -239,6 +242,99 @@ dossier neuf, jamais écrasé. Script séparé : les quatre scripts cités par l
 
 Un seul cœur, comme `regimes.py`. Lancer sans `-I` : le script importe les trois autres depuis son dossier.
 
+## Service IA (`ia_service.py`, phase 6)
+
+Service HTTP (FastAPI) qui sert **un seul modèle : v1**, la régression logistique C=1 sans les régimes
+(`lr_C1.0_v1`, variables `m3-features-v1`), figée en phase 5. Le service ne réentraîne rien et n'écrit aucun fichier.
+
+**Statut : exploratoire, non validé par un test propre.** Au test de la phase 5 (bloc principal, 3 522 trades),
+v1 fait mieux que « tout accepter » (+0,43 pt par trade, IC 95 % [+0,14 ; +0,77]), mais ce n'était pas la
+configuration choisie d'avance (la retenue, v2, n'apportait rien). Ce statut, avec la référence au test (manifeste
+du gel, commit du gel), est dans chaque réponse du service et dans le registre du back.
+
+### Ce dont il a besoin : le dossier figé de la phase 5 (hors du dépôt)
+
+Le service lit `test-etendu-v1\frozen\` dans le dossier d'export (par défaut `%USERPROFILE%\marketsim-research`,
+sinon `--data-dir` ou la variable `M3_IA_DATA_DIR`) : `manifest.json` et `lr_C1.0_v1\model.joblib`,
+`model_card.json`, `metrics.json`. Ce dossier n'est **jamais dans le dépôt** : il est produit par
+`holdout.py freeze` (section précédente) et n'est jamais modifié.
+
+Au démarrage, le service vérifie l'empreinte SHA-256 du manifeste (`7630310a…`, écrite dans le code) puis celle de
+chacun des trois fichiers de v1 contre le manifeste, et contrôle la fiche (type, variables, seuil égal à celui du
+manifeste) et le pipeline. **Dossier absent, fichier absent ou empreinte différente : message
+« Démarrage refusé : … » qui dit quoi faire, code de sortie 2, le service ne démarre pas.** Aucun repli.
+
+### Lancement
+
+```powershell
+.\start-ia.bat
+```
+
+`start-ia.bat` active `.venv-m3` (ou le dossier de `M3_IA_VENV`), met `OPENBLAS_NUM_THREADS`, `OMP_NUM_THREADS`
+et `MKL_NUM_THREADS` à 1 et lance le service ; si l'environnement manque, il le dit et renvoie à « Installation ».
+Options : `--port 8093` (par défaut 8093, ou `M3_IA_PORT` ; port occupé = message clair), `--data-dir`,
+`--check` (vérifie le dossier figé et s'arrête, sans écouter). Le service écoute sur **127.0.0.1 seulement**, en un
+seul processus et sur un seul cœur.
+
+Après une mise à jour de `requirements.txt` (phase 6 : `fastapi`, `uvicorn`, `httpx` ajoutés, les autres versions
+inchangées), relancer `pip install -r requirements.txt` dans `.venv-m3`.
+
+### Routes
+
+| Route | Contenu |
+|---|---|
+| `GET /health` | état, identification du modèle (nom, approche, empreintes de la fiche et du joblib), empreintes du gel, statut |
+| `GET /model` | fiche, statut, les 24 variables dans l'ordre (numériques puis indicatrices, absentes permises ou non), seuil `0.40893516099390276`, règle de décision, taille maximale d'un lot (5 000) |
+| `POST /predict` | `{"signals": [{"id": "...", "features": {24 variables}}]}` → pour chaque signal : probabilité, décision `ACCEPTER` (probabilité ≥ seuil) ou `IGNORER`, version du modèle |
+| `POST /explain` | même entrée → contribution exacte de chaque variable au log-odds (coefficient × valeur mise à l'échelle, plus l'indicatrice « valeur absente »), constante, log-odds, probabilité |
+
+Validation stricte (422, message en français qui liste les problèmes) :
+- variable manquante ou inconnue, valeur qui n'est pas un nombre ou non finie, lot vide ou de plus de 5 000 signaux ;
+- valeur absente (`null`) permise seulement pour les variables que le pipeline remplace par la médiane de
+  l'entraînement avec une indicatrice : `macd_hist_rel`, `dist_sma_50`, `dist_sma_200`, `vol_20`, `vol_60`,
+  `ret_20`, `ret_60`, `drawdown_252` ;
+- indicatrices à 0 ou 1, une et une seule catégorie et une et une seule stratégie à 1 ;
+- `cat_crypto = 1` ou `strat_buy_and_hold = 1` : refusés, « hors du domaine du modèle : jamais vu à
+  l'entraînement » (aucun exemple à l'entraînement : leur moyenne y vaut 0).
+
+### Pourquoi le service n'appelle pas `predict_proba`
+
+`predict_proba` de scikit-learn calcule `X @ coef` par la bibliothèque d'algèbre linéaire (OpenBLAS). Les derniers
+bits du résultat dépendent de la forme du lot et de l'alignement en mémoire, et, pour les lots d'au moins 7 lignes,
+ne sont même pas stables d'un appel à l'autre : un même signal pouvait recevoir une probabilité différente seul ou
+dans un lot. Le service applique les mêmes `imputer` et `scaler` que le pipeline (`transform`), puis calcule le
+log-odds par une somme exacte (`math.fsum`) de la constante et des produits coefficient × valeur mise à l'échelle,
+puis la fonction logistique (`expit`). Le résultat ne dépend ni du lot ni de l'ordre des signaux.
+
+Parité avec les prédictions figées du test (colonne v1 de `test-etendu-v1\test\predictions.csv`), critère :
+**décisions identiques à 100 %, écart de probabilité ≤ 1e-15**. Sur les 3 522 trades du bloc principal : décisions
+3 522 / 3 522, écart maximal 2,2e-16 (un dernier bit), 2 913 probabilités identiques au bit près. Contre-épreuve
+(`tests/test_ia_service_parity.py`) : `predict_proba` lancé sur exactement la matrice de `holdout.py evaluate`
+(21 822 lignes) redonne les 12 115 probabilités figées des trois blocs au bit près.
+
+`/explain` n'utilise pas SHAP : le modèle est linéaire en log-odds, donc les contributions coefficient × valeur mise
+à l'échelle sont exactes, et leur somme plus la constante redonne le log-odds.
+
+### Identification et côté back
+
+Le service s'identifie par l'empreinte de la fiche de v1 (`model.modelCardSha256` de `/health`), jamais par un id
+du registre : les id changent d'une base à l'autre. Côté back (routes ADMIN, package
+`tn.esprit.marketsim.analysis.research.ai`) :
+- `GET /api/analysis/admin/research/ai/status` : toujours 200, dit si le service est joignable, retrouve le modèle
+  dans le registre par cette empreinte et vérifie que le statut et le joblib concordent ;
+- `GET /api/analysis/admin/research/ai/model` : relaie `GET /model` ;
+- `POST /api/analysis/admin/research/ai/parity-check` (`{ rows?, all? }`) : recalcule en Java les variables de trades
+  du bloc principal (même calcul que l'export du jeu de données), les compare au CSV, les envoie à `/predict` et
+  compare aux prédictions figées.
+
+Adresse du service : propriété `app.analysis.research.ai.base-url`, valeur par défaut `http://127.0.0.1:8093` écrite
+dans le code (délais : connexion 2 s, lecture 10 s). Service arrêté ou trop lent : 503
+« Service IA arrêté : lancez ai-services/module3/start-ia.bat ».
+
+À enregistrer une fois dans le registre (le dossier figé n'est pas modifié, le statut vit en base) :
+`POST /api/analysis/admin/research/models` avec
+`{ "modelCardFile": "test-etendu-v1/frozen/lr_C1.0_v1/model_card.json", "status": "EXPLORATORY", "statusNote": "…" }`.
+
 ## Tests
 
 ```powershell
@@ -253,5 +349,11 @@ lignes du test ne change ni les modèles ni les seuils ; aucun instrument du tes
 gels sont identiques ; la règle de conclusion donne la bonne phrase ; report par ensemble de « stratégie seule »
 (égalité au seuil, taux qui baisse juste sous le seuil) ; vérification du commit dans un vrai dépôt git temporaire.
 Ceux des diagnostics (`tests/test_holdout_diagnostics.py`) : classe de chaque instrument, groupes calculés à la main,
-sorties officielles intactes, dossier jamais écrasé, empreinte des prédictions vérifiée. Environ 5 min pour toute
-la suite.
+sorties officielles intactes, dossier jamais écrasé, empreinte des prédictions vérifiée.
+
+Ceux du service IA (`tests/test_ia_service.py`, dossier figé synthétique) : démarrage refusé (manifeste ou fichier
+modifié, fichier ou dossier absent, port invalide), contenu de `/health` et `/model`, `/predict` et `/explain` sur
+des données synthétiques, refus 422, valeurs absentes permises, contributions + constante = log-odds, même entrée =
+même sortie (seul, en lot, dans l'autre ordre). `tests/test_ia_service_parity.py` lit les vraies données s'il les
+trouve (sinon ignoré avec un message) : parité sur 300 trades du bloc principal, ou les 3 522 avec
+`M3_IA_PARITY_ALL=1`, et la contre-épreuve. Environ 5 min pour toute la suite.

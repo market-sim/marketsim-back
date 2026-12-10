@@ -254,6 +254,61 @@ class ResearchRegistryServiceTest {
         assertTrue(e.getMessage().contains("threshold"), e.getMessage());
     }
 
+    // ----- statut (phase 6) -----
+
+    @Test
+    void aModelWithoutStatusKeepsEmptyStatusFields() throws Exception {
+        registerDataset();
+        writeModel(csvSha, "modele invente " + tag);
+        ModelDetail m = registerModel();
+        assertEquals(null, m.model().status());
+        assertEquals(null, m.model().statusLabel());
+        assertEquals(null, m.model().statusNote());
+        assertEquals(Hashing.sha256Hex(Files.readString(exportDir.resolve("model-" + tag + "/model_card.json"))),
+                m.model().modelCardSha256());
+    }
+
+    @Test
+    void aStatusAndANoteAreStoredAndShownAndTheModelIsFoundByItsCardHash() throws Exception {
+        registerDataset();
+        writeNewModel("LOGISTIC_REGRESSION", 0.40893516099390276);
+        ModelDetail m = registry.registerModel(new RegisterModelRequest("model-" + tag + "/model_card.json",
+                ResearchModelStatus.EXPLORATORY, "  voir le test de la phase 5  "), admin);
+        assertEquals(ResearchModelStatus.EXPLORATORY, m.model().status());
+        assertEquals("exploratoire, non validé par un test propre", m.model().statusLabel());
+        assertEquals("voir le test de la phase 5", m.model().statusNote(), "espaces autour retires");
+        em.flush();
+        em.clear();
+
+        String cardSha = ResearchExportFiles.fileSha256(exportDir.resolve("model-" + tag + "/model_card.json"));
+        assertEquals(cardSha, m.model().modelCardSha256(), "empreinte du texte = empreinte des octets du fichier");
+        ResearchRegistryService.ModelView found = registry.modelByCardSha256(cardSha).orElseThrow();
+        assertEquals(m.model().id(), found.id());
+        assertEquals(ResearchModelStatus.EXPLORATORY, found.status());
+        assertTrue(registry.models().stream().anyMatch(v -> v.id().equals(m.model().id())
+                && v.status() == ResearchModelStatus.EXPLORATORY && "voir le test de la phase 5".equals(v.statusNote())));
+        assertTrue(registry.modelByCardSha256("0".repeat(64)).isEmpty());
+        assertTrue(registry.modelByCardSha256(null).isEmpty());
+    }
+
+    @Test
+    void aNoteWithoutStatusOrTooLongIsRefusedAndABlankNoteIsEmpty() throws Exception {
+        registerDataset();
+        writeNewModel("LOGISTIC_REGRESSION", 0.4);
+        String card = "model-" + tag + "/model_card.json";
+        IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+                () -> registry.registerModel(new RegisterModelRequest(card, null, "une note"), admin));
+        assertTrue(e.getMessage().contains("sans statut"), e.getMessage());
+        e = assertThrows(IllegalArgumentException.class, () -> registry.registerModel(new RegisterModelRequest(card,
+                ResearchModelStatus.EXPLORATORY, "x".repeat(1001)), admin));
+        assertTrue(e.getMessage().contains("1001 caractères"), e.getMessage());
+        assertEquals(0, models.findByDataset_Snapshot(snapshot).size(), "rien d'enregistre apres un refus");
+
+        ModelDetail m = registry.registerModel(new RegisterModelRequest(card, ResearchModelStatus.EXPLORATORY, "   "),
+                admin);
+        assertEquals(null, m.model().statusNote());
+    }
+
     @Test
     void anOldCardIsReadAsBefore() throws Exception {
         writeModel(csvSha, "modele invente " + tag);

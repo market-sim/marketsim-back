@@ -125,6 +125,43 @@ public class ResearchDatasetService {
         return export(snapshotId, Scope.ALL_CLOSED);
     }
 
+    /**
+     * Lignes du jeu COMPLET d'un instantane (memes lignes, memes variables que {@link #exportAllClosed}), sans rien
+     * ecrire : le service IA (phase 6) en tire les variables envoyees au modele, par le meme calcul que l'export.
+     */
+    @Transactional(readOnly = true)
+    public List<Row> allClosedRows(Long snapshotId) {
+        return build(snapshotId, Scope.ALL_CLOSED).rows();
+    }
+
+    /** Variables m3-features-v1 du modele, dans l'ordre du CSV : 15 numeriques puis 9 indicatrices. */
+    public static List<String> featureColumns() {
+        List<String> columns = new ArrayList<>();
+        ResearchFeatures.NUMERIC.forEach(f -> columns.add(f.name()));
+        columns.addAll(oneHotColumns());
+        return columns;
+    }
+
+    /**
+     * Variables d'une ligne pour le modele (phase 6), dans l'ordre de {@link #featureColumns()} : les memes valeurs que
+     * les cellules du CSV ({@link #csv}), une valeur non calculable (NaN, cellule vide) devient null, les indicatrices
+     * valent 0 ou 1.
+     */
+    public static Map<String, Double> modelFeatures(Row r) {
+        Map<String, Double> values = new LinkedHashMap<>();
+        for (int k = 0; k < ResearchFeatures.NUMERIC.size(); k++) {
+            double v = r.features()[k];
+            values.put(ResearchFeatures.NUMERIC.get(k).name(), Double.isNaN(v) ? null : v);
+        }
+        for (ResearchCategory c : ResearchCategory.values()) {
+            values.put("cat_" + c.name().toLowerCase(Locale.ROOT), c == r.category() ? 1.0 : 0.0);
+        }
+        for (StrategyType s : StrategyType.values()) {
+            values.put("strat_" + s.name().toLowerCase(Locale.ROOT), s == r.strategy() ? 1.0 : 0.0);
+        }
+        return values;
+    }
+
     private ExportResult export(Long snapshotId, Scope scope) {
         Built built = build(snapshotId, scope);
         Description d = description(built);
