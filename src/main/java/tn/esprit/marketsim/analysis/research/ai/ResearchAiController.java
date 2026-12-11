@@ -25,6 +25,8 @@ import tn.esprit.marketsim.analysis.research.ResearchBacktestService;
  *                                                       backtest FILTRE sur un instantane fige, reglages d'etiquetage
  *   POST /api/analysis/admin/research/ai/backtest-parity           (phase 7) { symbols?, oneAtATime?, testDirectory? } :
  *                                                       moteur filtre contre le jeu de donnees et predictions.csv
+ *   GET  /api/analysis/admin/research/ai/results        (phase 8) resultats des phases 4 et 5, relus en LECTURE SEULE
+ *                                                       dans le dossier d'export (available = false si absents)
  * </pre>
  *
  * <p>Le modele servi est EXPLORATOIRE (non valide par un test propre) : son statut est dans chaque reponse.
@@ -39,6 +41,7 @@ public class ResearchAiController {
     private final IaService ia;
     private final AiBacktestFilterService filter;
     private final AiBacktestParityService parity;
+    private final ResearchResultsService results;
 
     @GetMapping("/status")
     public IaService.StatusView status() {
@@ -59,6 +62,11 @@ public class ResearchAiController {
     public AiBacktestFilterService.SnapshotBacktest snapshotBacktest(
             @PathVariable Long id, @RequestBody ResearchBacktestService.Request request) {
         return filter.snapshotBacktest(id, request);
+    }
+
+    @GetMapping("/results")
+    public ResearchResultsService.Results results() {
+        return results.results();
     }
 
     @PostMapping("/backtest-parity")

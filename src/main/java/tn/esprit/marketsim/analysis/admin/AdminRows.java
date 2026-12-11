@@ -29,12 +29,12 @@ public final class AdminRows {
     public record BacktestItem(Long id, Owner owner, Long strategyId, String strategyName, StrategyType strategyType,
                                String symbol, LocalDate from, LocalDate to, LocalDateTime createdAt, Double totalReturn,
                                Double annualizedReturn, Double sharpe, Double maxDrawdown, Integer tradeCount,
-                               Double buyHoldReturn) {
+                               Double buyHoldReturn, boolean aiFilter) {
 
         static BacktestItem of(AdminBacktestRow r) {
             return new BacktestItem(r.id(), r.owner(), r.strategyId(), r.strategyName(), r.strategyType(), r.symbol(),
                     r.from(), r.to(), r.createdAt(), r.totalReturn(), r.annualizedReturn(), r.sharpe(),
-                    r.maxDrawdown(), r.tradeCount(), r.buyHoldReturn());
+                    r.maxDrawdown(), r.tradeCount(), r.buyHoldReturn(), Boolean.TRUE.equals(r.aiFilter()));
         }
     }
 

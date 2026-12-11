@@ -1,6 +1,7 @@
 package tn.esprit.marketsim.analysis.admin;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -79,6 +80,19 @@ class AnalysisAdminServiceTest {
         assertEquals(7L, page.items().get(0).id());
         assertEquals("Alice Martin", page.items().get(0).owner().name());
         assertEquals("alice@test.local", page.items().get(0).owner().email());
+    }
+
+    @Test
+    void theAiFilterFlagIsShownInTheList() {
+        AdminBacktestRow old = backtestRow(7);
+        AdminBacktestRow filtered = new AdminBacktestRow(8L, 4L, "Alice", "Martin", "alice@test.local", 10L, "SMA",
+                StrategyType.SMA_CROSS, "AAPL", LocalDate.of(2024, 1, 1), LocalDate.of(2025, 1, 1),
+                LocalDateTime.of(2026, 12, 11, 9, 0), 0.1, 0.1, 1.2, -0.1, 4, 0.2, true);
+        when(backtestQueries.page(isNull(), isNull(), isNull(), any(Pageable.class)))
+                .thenReturn(new PageImpl<>(List.of(filtered, old), PageRequest.of(0, 25), 2));
+        List<BacktestItem> items = service.backtests(null, null, null, 0, 25).items();
+        assertTrue(items.get(0).aiFilter());
+        assertFalse(items.get(1).aiFilter(), "ancien backtest (colonne vide) : sans filtre");
     }
 
     @Test

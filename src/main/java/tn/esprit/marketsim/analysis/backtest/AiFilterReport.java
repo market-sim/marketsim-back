@@ -5,6 +5,7 @@ import java.util.List;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
 
+import tn.esprit.marketsim.analysis.backtest.BacktestDtos.ComparisonCurve;
 import tn.esprit.marketsim.analysis.backtest.BacktestDtos.Segment;
 import tn.esprit.marketsim.analysis.backtest.BacktestEngine.ExitReason;
 import tn.esprit.marketsim.analysis.backtest.PerformanceMetrics.Metrics;
@@ -25,6 +26,8 @@ import tn.esprit.marketsim.analysis.backtest.PerformanceMetrics.Metrics;
  * @param unfiltered metriques du meme backtest sans filtre (memes donnees, memes reglages)
  * @param unfilteredTrain metriques sans filtre de la periode d'entrainement (seulement avec une date de coupure)
  * @param unfilteredTest  metriques sans filtre de la periode de test (seulement avec une date de coupure)
+ * @param unfilteredCurve courbes de capital et de drawdown du backtest sans filtre, aux memes dates que les courbes du
+ *                        resultat (ajoutees en phase 8 pour l'ecran ; absentes des backtests filtres plus anciens)
  * @param counts     nombre d'entrees examinees (periode entiere), acceptees, ignorees, hors du domaine
  * @param signals    entrees examinees de la periode entiere, dans l'ordre chronologique
  * @param warnings   avertissements (hors du domaine, reglages, periode d'apprentissage, donnees)
@@ -32,7 +35,8 @@ import tn.esprit.marketsim.analysis.backtest.PerformanceMetrics.Metrics;
  */
 @JsonInclude(JsonInclude.Include.NON_NULL)
 public record AiFilterReport(String warning, String rule, Model model, DataSource data, TrainingConditions training,
-                             Metrics unfiltered, Segment unfilteredTrain, Segment unfilteredTest, Counts counts,
+                             Metrics unfiltered, Segment unfilteredTrain, Segment unfilteredTest,
+                             ComparisonCurve unfilteredCurve, Counts counts,
                              List<ExaminedSignal> signals, List<String> warnings, Long serviceMs) {
 
     /** Avertissement affiche avec tout resultat filtre. */

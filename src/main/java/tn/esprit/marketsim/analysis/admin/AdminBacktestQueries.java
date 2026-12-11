@@ -23,7 +23,7 @@ public interface AdminBacktestQueries extends Repository<Backtest, Long> {
             new tn.esprit.marketsim.analysis.admin.AdminBacktestRow(
                 b.id, o.id, o.firstName, o.lastName, o.email, b.strategy.id, b.strategyName, b.strategyType, b.symbol,
                 b.fromDate, b.toDate, b.createdAt, b.totalReturn, b.annualizedReturn, b.sharpe, b.maxDrawdown, b.trades,
-                b.buyHoldReturn)""";
+                b.buyHoldReturn, b.aiFilter)""";
 
     // chaine ordinaire et non bloc de texte : un bloc retirerait l'espace initial, qui separe « o » de « where »
     String FILTER = " where (:ownerId is null or o.id = :ownerId)"

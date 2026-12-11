@@ -1,5 +1,6 @@
 package tn.esprit.marketsim.analysis.research.ai;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -95,6 +96,23 @@ class AiBacktestFilterServiceTest {
             assertEquals(AiFilterReport.DataKind.RESEARCH_LIVE, r.data().kind());
             assertTrue(r.data().label().startsWith("barres de recherche Tiingo"), r.data().label());
             assertTrue(r.data().note().contains("Yahoo"), r.data().note());
+        }
+    }
+
+    @Test
+    void theUnfilteredCurveIsTheCurveOfTheUnfilteredBacktestAtTheSameDates() {
+        for (double probability : new double[] {0.9, 0.1}) {
+            for (StrategyType type : FILTERABLE) {
+                Outcome o = run(new FakeIaClient(f -> probability), DATA, type, TRAINING, false);
+                BacktestResult expected = unfiltered(DATA, type, TRAINING);
+                AiFilterReport r = o.result().aiFilter();
+                assertNotNull(r.unfilteredCurve(), type.name());
+                assertArrayEquals(expected.curves().equity(), r.unfilteredCurve().equity(), type.name());
+                assertArrayEquals(expected.curves().drawdown(), r.unfilteredCurve().drawdown(), type.name());
+                // memes dates que les courbes du resultat filtre : un point par seance des deux cotes
+                assertArrayEquals(expected.curves().dates(), o.result().curves().dates(), type.name());
+                assertEquals(o.result().curves().equity().length, r.unfilteredCurve().equity().length);
+            }
         }
     }
 

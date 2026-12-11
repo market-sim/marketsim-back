@@ -66,27 +66,31 @@ class ResearchAiSecurityTest {
     @MockitoBean
     private BacktestService backtests;
 
+    @MockitoBean
+    private ResearchResultsService results;
+
     static Stream<MockHttpServletRequestBuilder> routes() {
         return Stream.of(get(BASE + "/status"), get(BASE + "/model"),
                 post(BASE + "/parity-check").contentType(MediaType.APPLICATION_JSON).content("{\"rows\":5}"),
                 post(BASE + "/snapshots/245/backtest").contentType(MediaType.APPLICATION_JSON)
                         .content("{\"symbol\":\"XLK\",\"type\":\"MACD\"}"),
                 post(BASE + "/backtest-parity").contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"symbols\":[\"XLK\"],\"oneAtATime\":false}"));
+                        .content("{\"symbols\":[\"XLK\"],\"oneAtATime\":false}"),
+                get(BASE + "/results"));
     }
 
     @ParameterizedTest
     @MethodSource("routes")
     void anOrdinaryUserGets403(MockHttpServletRequestBuilder request) throws Exception {
         mvc.perform(request.with(as(Role.USER))).andExpect(status().isForbidden());
-        verifyNoInteractions(ia, filter, parity);
+        verifyNoInteractions(ia, filter, parity, results);
     }
 
     @ParameterizedTest
     @MethodSource("routes")
     void withoutTokenTheAnswerIs401(MockHttpServletRequestBuilder request) throws Exception {
         mvc.perform(request).andExpect(status().isUnauthorized());
-        verifyNoInteractions(ia, filter, parity);
+        verifyNoInteractions(ia, filter, parity, results);
     }
 
     @Test
@@ -122,6 +126,15 @@ class ResearchAiSecurityTest {
 
         mvc.perform(post(BASE + "/backtest-parity").with(as(Role.ADMIN))).andExpect(status().isOk());
         verify(parity).check(null);
+    }
+
+    @Test
+    void anAdminReadsTheResearchResults() throws Exception {
+        when(results.results()).thenReturn(new ResearchResultsService.Results(
+                ResearchResultsService.Phase4.missing("absent"), ResearchResultsService.Phase5.missing("absent")));
+        mvc.perform(get(BASE + "/results").with(as(Role.ADMIN))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.phase4.available").value(false))
+                .andExpect(jsonPath("$.phase5.message").value("absent"));
     }
 
     @Test

@@ -1,5 +1,6 @@
 package tn.esprit.marketsim.analysis.research.ai;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -147,7 +148,13 @@ class BacktestServiceAiFilterTest {
         assertTrue(d.aiFilter().training().sameAsTraining(), "parametres par defaut d'origine = entrainement");
         assertTrue(d.aiFilter().counts().examined() > 0);
         BacktestResult reread = JSON.readValue(b.getResultJson(), BacktestResult.class);
-        assertEquals(d.aiFilter(), reread.aiFilter(), "bloc du filtre relu a l'identique depuis le JSON enregistre");
+        // la courbe sans filtre (phase 8) contient des tableaux : un record les compare par reference, d'ou la
+        // comparaison des valeurs, puis du bloc entier sous sa forme JSON
+        assertNotNull(reread.aiFilter().unfilteredCurve());
+        assertArrayEquals(d.aiFilter().unfilteredCurve().equity(), reread.aiFilter().unfilteredCurve().equity());
+        assertArrayEquals(d.aiFilter().unfilteredCurve().drawdown(), reread.aiFilter().unfilteredCurve().drawdown());
+        assertEquals(JSON.writeValueAsString(d.aiFilter()), JSON.writeValueAsString(reread.aiFilter()),
+                "bloc du filtre relu a l'identique depuis le JSON enregistre");
         assertEquals(d.trades(), reread.trades());
     }
 

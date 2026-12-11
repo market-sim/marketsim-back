@@ -405,6 +405,33 @@ L'historique enregistre `aiFilter`, l'empreinte de la fiche et le seuil. Les anc
   - variables identiques au bit près ; appels groupés = appels un par un.
 - Le même contrôle tourne en JUnit sans service (`AiBacktestParityRealDataTest`, ignoré si les données manquent).
 
+## Écrans React (phase 8, front `src/modules/analysis/`)
+
+Le service doit être lancé (`start-ia.bat`) pour le backtest filtré et les contrôles de parité ; le reste
+s'affiche sans lui.
+
+- **Onglet Backtest** : interrupteur « Filtre IA (exploratoire) », éteint par défaut. Allumé, la demande envoie
+  `aiFilter: true`. Si le service est arrêté (503), un encadré donne le message du back, la commande
+  `start-ia.bat` et un bouton « Lancer sans le filtre » ; rien n'est enregistré.
+- **Résultat filtré** (aussi dans l'Historique et le détail admin) : bandeau exploratoire (source Tiingo, dernière
+  barre, écart possible avec le backtest habituel, règle), avertissements du back (jamais masqués), comptes
+  (examinées, acceptées, ignorées avec pertes évitées et gains manqués, hors du domaine, dans l'apprentissage),
+  tableau sans / avec filtre (et entraînement / test avec une coupure), courbes de capital avec filtre, sans filtre
+  (`unfilteredCurve`, ajoutée au back en phase 8) et buy & hold, tableau des signaux (tri, filtre par décision,
+  25 par page, 3 plus fortes contributions), bloc du modèle (seuil, statut, note du registre, empreintes copiables).
+- **Historique** : badge « Filtre IA » dans la liste ; un ancien backtest s'affiche comme avant.
+- **Administration → Recherche IA** (ADMIN, `?tab=admin&section=research`), **lecture seule** :
+  état du service (Actualiser, commande de lancement s'il est arrêté), résultats des phases 4 et 5 relus par
+  `GET /api/analysis/admin/research/ai/results` (règle de choix, configuration retenue, tableau ; conclusion de la
+  phase 5 selon la règle écrite avant le test, date du gel, commit, et à part l'observation exploratoire sur v1),
+  contrôles de parité (service et backtest filtré, quelques secondes), registre (badge « Exploratoire » et note),
+  instantanés avec vérification d'intégrité.
+- `GET …/ai/results` ne lit que `walkforward-pilote-v1/description.json` et `test-etendu-v1/test/description.json`
+  dans le dossier d'export et vérifie l'empreinte des CSV cités ; sans ces fichiers (autre machine), la réponse
+  dit `available: false` avec un message, et l'onglet l'affiche.
+- Tests de logique du front, sans dépendance ajoutée : `node src/modules/analysis/tests/aiFilter.test.cjs`
+  (depuis le dossier du front).
+
 ## Tests
 
 ```powershell

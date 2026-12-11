@@ -30,6 +30,7 @@ import tn.esprit.marketsim.analysis.backtest.AiFilterReport.Contribution;
 import tn.esprit.marketsim.analysis.backtest.AiFilterReport.Decision;
 import tn.esprit.marketsim.analysis.backtest.AiFilterReport.ExaminedSignal;
 import tn.esprit.marketsim.analysis.backtest.BacktestDtos.BacktestResult;
+import tn.esprit.marketsim.analysis.backtest.BacktestDtos.ComparisonCurve;
 import tn.esprit.marketsim.analysis.backtest.BacktestEngine;
 import tn.esprit.marketsim.analysis.backtest.BacktestEngine.Examined;
 import tn.esprit.marketsim.analysis.backtest.BacktestEngine.Trade;
@@ -581,6 +582,7 @@ public class AiBacktestFilterService implements AiBacktestFilter {
         int examined = filtered.examined().size();
         return new AiFilterReport(AiFilterReport.EXPLORATORY_WARNING, RULE, model.block(), data.info(), conditions,
                 unfiltered.result().metrics(), unfiltered.result().train(), unfiltered.result().test(),
+                new ComparisonCurve(unfiltered.result().curves().equity(), unfiltered.result().curves().drawdown()),
                 new AiFilterReport.Counts(examined, accepted, ignored, outOfDomain, inTraining), signals, warnings,
                 serviceMs);
     }
